@@ -6,6 +6,7 @@ var fs = require('fs');
 var path = require('path');
 var https = require('https');
 var WebSocket = require('ws');
+var URLCtor = require('url').URL;   // eski webOS (Node 8): global URL yok
 var jpeg = require('jpeg-js');
 
 var service = new Service('com.translateos.app.service');
@@ -13,6 +14,7 @@ process.on('uncaughtException', function (e) { try { log('ÇÖKME: ' + (e && e.s
 process.on('unhandledRejection', function (e) { try { log('YAKALANMAYAN: ' + (e && e.stack || e)); } catch (x) {} });
 var lastBeat = 0, loopStage = 'başlamadı';
 var REGISTRATION = require('./registration.json');
+console.log('[translateos] Node ' + process.version + ' ' + process.arch);
 
 // Bekçi: ayrı bir iş parçacığı ana kısmın kalp atışını izler. Ana kısım 25 sn cevap vermezse (takıldıysa) süreci kapatır;
 // TV uygulaması servisi yeniden çağırınca webOS onu temiz başlatır. Ne olduğu watchdog.log dosyasına yazılır.
@@ -247,11 +249,33 @@ async function getSession() {
   throw new Error('Ekran erişimi kurulamadı');
 }
 
-async function captureFrame() {
-  var s = await getSession();
-  var r = await s.request('ssap://tv/executeOneShot', { path: '/tmp/capture.jpg', method: 'DISPLAY', format: 'JPG' });
+// Ekran yakalama: önce yeni TV'lerde çalışan yol; olmazsa eski webOS (4/5) için boyut belirterek, o da olmazsa eski
+// Luna yakalama servisleri denenir. Çalışan yöntem hatırlanır, her karede baştan denenmez.
+// (Eski TV yolları Tolga Kurtuluş'un tos-subs fork'undaki webOS 5 düzeltmelerinden alındı.)
+var captureMode = null;   // 'plain' | 'sized:WxH' | 'luna:<uri>'
+var CAPTURE_SIZES = [{ width: 960, height: 540 }, { width: 1920, height: 1080 }];
+var LEGACY_CAPTURE = ['luna://com.webos.service.capture/executeOneShot', 'luna://com.webos.service.tv.capture/executeOneShot'];
+async function captureVia(mode) {
+  if (mode.indexOf('luna:') === 0) {
+    var lp = await lunaCall(mode.slice(5), { path: '/tmp/translateos-capture.jpg', method: 'DISPLAY', format: 'JPG', width: 960, height: 540 });
+    if (!lp || !lp.returnValue) throw new Error('yakalama: ' + JSON.stringify(lp).slice(0, 120));
+    return await new Promise(function (res, rej) { fs.readFile('/tmp/translateos-capture.jpg', function (e, d) { if (e || !d || !d.length) rej(e || new Error('boş görüntü')); else res(d); }); });
+  }
+  var s = await getSession(), p = { path: '/tmp/capture.jpg', method: 'DISPLAY', format: 'JPG' };
+  if (mode.indexOf('sized:') === 0) { var wh = mode.slice(6).split('x'); p.width = +wh[0]; p.height = +wh[1]; }
+  var r = await s.request('ssap://tv/executeOneShot', p);
   if (!r || !r.imageUri) throw new Error('yakalama: ' + JSON.stringify(r).slice(0, 120));
   return httpsGetBuffer(r.imageUri);
+}
+async function captureFrame() {
+  if (captureMode) return captureVia(captureMode);
+  var modes = ['plain'].concat(CAPTURE_SIZES.map(function (z) { return 'sized:' + z.width + 'x' + z.height; }), LEGACY_CAPTURE.map(function (u) { return 'luna:' + u; }));
+  var last = null;
+  for (var i = 0; i < modes.length; i++) {
+    try { var buf = await captureVia(modes[i]); captureMode = modes[i]; if (i > 0) log('Ekran yakalama yöntemi: ' + modes[i]); return buf; }
+    catch (e) { last = e; }
+  }
+  throw last || new Error('ekran yakalama başarısız');
 }
 
 // --- Görüntü çözme: WebAssembly (mozjpeg) ~5 kat hızlı; yüklenemezse jpeg-js ---
@@ -260,7 +284,8 @@ async function initDecoder() {
   if (decoderTried) return; decoderTried = true;
   try {
     var dir = path.join(__dirname, 'node_modules', '@jsquash', 'jpeg');
-    var mod = await import('file://' + path.join(dir, 'decode.js'));
+    var dynImport = new Function('p', 'return import(p)');   // eski Node'da burada hata verir, aşağıda jpeg-js'e geçilir
+    var mod = await dynImport('file://' + path.join(dir, 'decode.js'));
     await mod.init(await WebAssembly.compile(fs.readFileSync(path.join(dir, 'codec', 'dec', 'mozjpeg_dec.wasm'))));
     wasmDecode = mod.default;
     log('Hızlı görüntü çözücü hazır (WebAssembly)');
@@ -638,7 +663,7 @@ var keylessReady = false, quotaUntil = 0;
 function canTranslate() { return !!CONFIG.geminiKey || keylessReady; }
 function geminiTarget(p) {
   if (CONFIG.geminiKey) return { host: 'generativelanguage.googleapis.com', path: p, agent: geminiAgent, headers: { 'x-goog-api-key': CONFIG.geminiKey } };
-  return { host: new URL(SHARED_URL).hostname, agent: proxyAgent,
+  return { host: new URLCtor(SHARED_URL).hostname, agent: proxyAgent,
     path: p.replace('/v1beta/models/', '/v1/gemini/').replace('?alt=sse', ''),
     headers: { 'x-device': SETTINGS.device || '', 'x-token': SETTINGS.deviceToken || '' } };
 }
@@ -755,7 +780,7 @@ function withSpeaker(tr, spk) {
   return nameCase(names[0]) + ': ' + tr;
 }
 // Türkçe metinde sadece Latin alfabesi (Türkçe harfler dahil), rakam ve noktalama olmalı; bozuk karakter varsa gösterme.
-var CLEAN_TR = /^[\p{Script=Latin}\d\s.,!?'"“”‘’…\-–—:;()%&/*+#@]+$/u;
+var CLEAN_TR = /^[A-Za-z\u00C0-\u024F\u1E00-\u1EFF\d\s.,!?'"“”‘’…\-–—:;()%&/*+#@]+$/;   // Latin harfler (Türkçe dahil); eski Node'da da çalışır
 function cleanTurkish(t) { return CLEAN_TR.test(String(t)); }
 async function readAndTranslateFast(jpg, onEarly) {
   var model = MODEL, tm = thinkingMode[model] === undefined ? 'level' : thinkingMode[model];
@@ -978,7 +1003,7 @@ setTimeout(function () { var a = cleanMemory(cacheByEn), b = cleanMemory(sharedB
 function sharedOn() { return SETTINGS.share !== false && !!SHARED_URL; }
 function sharedReq(method, p, body) {
   return new Promise(function (resolve) {
-    var u = new URL(SHARED_URL + p), data = body ? Buffer.from(JSON.stringify(body)) : null;
+    var u = new URLCtor(SHARED_URL + p), data = body ? Buffer.from(JSON.stringify(body)) : null;
     var req = https.request({ hostname: u.hostname, path: u.pathname + u.search, method: method, agent: sharedAgent,
       headers: Object.assign({ 'Accept-Encoding': 'gzip', 'User-Agent': 'TranslateOS-TV' }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) },
       function (res) {

@@ -74,9 +74,10 @@ Teknik ayrıntılar, ölçümler ve araştırma notları: [docs/ARASTIRMA.md](do
 
 | TV | webOS | Durum |
 |---|---|---|
-| LG 55QNED7EB3C | webOS 26 (11.2.0) | ✅ Test edildi, çalışıyor |
-| Diğer LG webOS TV'ler | 23 / 24 / 25 | 🟡 Henüz denenmedi |
-| Eski LG webOS TV'ler | 4.x – 22 | 🟡 Henüz denenmedi |
+| LG 55QNED7EB3C | webOS 11.2 | ✅ Geliştiricinin TV'si, her sürümde test ediliyor |
+| LG OLED C3 / C5, LG UT91 | webOS 10.3 – 11.2 | ✅ Kullanıcılar çalıştığını bildirdi |
+| LG UN81 (2020) | webOS 5.6 | ✅ Bir kullanıcı çalıştığını bildirdi |
+| Diğer eski LG webOS TV'ler | 4.x – 6.x | 🟡 Eski TV uyumluluğu iyileştirildi, geri bildirim bekleniyor |
 
 📋 **Canlı uyumluluk listesi:** [translateos.translate-os.workers.dev/uyumluluk](https://translateos.translate-os.workers.dev/uyumluluk). TranslateOS kurulan her TV, ilk açılışta modelini, webOS sürümünü ve ekran okumanın çalışıp çalışmadığını anonim olarak bildirir (seri numarası, IP ya da görüntü gönderilmez). Liste bu bildirimlerle kendiliğinden büyür.
 
@@ -131,6 +132,10 @@ TranslateOS **geliştirmeye açık**. Kod, test, çeviri kalitesi, yeni TV model
 ## Geliştirici
 
 **Emrah AYDIN** · Instagram: [@emrahaydin.es](https://instagram.com/emrahaydin.es)
+
+## Teşekkürler
+
+- **Tolga Kurtuluş**: Eski webOS (4/5) TV'ler için uyumluluk düzeltmeleri [tos-subs](https://github.com/tolgakurtuluss/tos-subs) fork'undan bu projeye alındı: eski Node.js sürümüyle çalışma, ekran görüntüsünü boyut belirterek ve eski webOS servisleriyle alma, eski TV tarayıcısında arayüz düzeltmesi. TranslateOS'u [awesome-webos](https://github.com/tolgakurtuluss/awesome-webos) listesine de ekledi. Teşekkürler! 🙏
 
 ## Lisans
 

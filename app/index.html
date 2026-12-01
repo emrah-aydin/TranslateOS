@@ -90,6 +90,16 @@
   #setup .qr svg { display: block; width: 340px; height: 340px; }
   #setup .url { margin-top: 20px; font: 20px monospace; color: #7f93a8; }
   #setup .foot { margin-top: 18px; font-size: 20px; color: #7f93a8; }
+  /* Eski webOS tarayıcısı (Chromium 68–83) flex "gap" desteklemiyor: aynı boşluğu kenar boşluğuyla ver.
+     (aspect-ratio Chromium 88'de geldi; onu desteklemeyen tarayıcı flex gap'i de desteklemiyor sayılır.) */
+  @supports not (aspect-ratio: 1) {
+    #badge > * + * { margin-left: 14px; }
+    #menu h1 > * + * { margin-left: 12px; }
+    #menu .k > * + * { margin-left: 14px; }
+    #menu .credit .ln > * + * { margin-left: 8px; }
+    #setup .row2 > * + * { margin-left: 48px; }
+    #setup h1 > * + * { margin-left: 18px; }
+  }
 </style>
 </head>
 <body>
