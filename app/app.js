@@ -187,25 +187,235 @@
       });
   }
 
-  var PLACE_NAME = { bottom: 'En altta', above: 'Üstte', cover: 'Yerine' };
-  var PLACE_LONG = { bottom: 'en altta', above: 'İngilizcenin üstünde', cover: 'İngilizcenin yerine' };
-  // --- Menü ---
+  // --- Çok dillilik: arayüz dili (TV'nin dili ya da menüden seçim) ve çeviri hedef dili ---
+  var wizEl = document.getElementById('wiz'), wizCard = document.getElementById('wiz-card');
+  var store = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+  var I18N = window.I18N || { en: {} };
+  var UI_CODES = ['en', 'tr', 'es', 'de', 'fr', 'pt', 'ru'];
+  function deviceLang() { return String((navigator.languages && navigator.languages[0]) || navigator.language || 'en'); }
+  function uiCode() { var o = store.get('ui'); if (o && I18N[o]) return o; var d = deviceLang().slice(0, 2).toLowerCase(); return I18N[d] ? d : 'en'; }
+  function t(key, a) {
+    var d = I18N[uiCode()], s = (d && d[key]) || I18N.en[key] || key;
+    return a === undefined ? s : s.replace('{0}', a);
+  }
+  // [kod, kendi adı, İngilizce adı] — kodlar service/index.js içindeki LANGS ile aynı olmalı
+  var LANG_LIST = [
+    ['tr', 'Türkçe', 'Turkish'], ['en', 'English', 'English'], ['es', 'Español', 'Spanish'], ['fr', 'Français', 'French'], ['de', 'Deutsch', 'German'],
+    ['it', 'Italiano', 'Italian'], ['pt', 'Português', 'Portuguese'], ['nl', 'Nederlands', 'Dutch'], ['pl', 'Polski', 'Polish'], ['ro', 'Română', 'Romanian'],
+    ['id', 'Bahasa Indonesia', 'Indonesian'], ['vi', 'Tiếng Việt', 'Vietnamese'], ['ru', 'Русский', 'Russian'], ['uk', 'Українська', 'Ukrainian'], ['el', 'Ελληνικά', 'Greek'],
+    ['ar', 'العربية', 'Arabic'], ['fa', 'فارسی', 'Persian'], ['he', 'עברית', 'Hebrew'], ['hi', 'हिन्दी', 'Hindi'], ['th', 'ไทย', 'Thai'],
+    ['ja', '日本語', 'Japanese'], ['ko', '한국어', 'Korean'], ['zh-CN', '简体中文', 'Chinese (Simplified)'], ['zh-TW', '繁體中文', 'Chinese (Traditional)']
+  ];
+  var RTL = { ar: 1, fa: 1, he: 1 };
+  function langInfo(code) { for (var i = 0; i < LANG_LIST.length; i++) if (LANG_LIST[i][0] === code) return LANG_LIST[i]; return LANG_LIST[1]; }
+  function defaultTarget() {   // ilk kurulumda TV'nin diline çevir
+    var l = deviceLang().replace('_', '-'), low = l.toLowerCase();
+    if (/^zh-(tw|hk|hant)/.test(low)) return 'zh-TW';
+    if (/^zh/.test(low)) return 'zh-CN';
+    var p = low.slice(0, 2); if (p === 'iw') p = 'he'; if (p === 'in') p = 'id';
+    for (var i = 0; i < LANG_LIST.length; i++) if (LANG_LIST[i][0] === p) return p;
+    return 'en';
+  }
+  var target = defaultTarget();
+  function applyDir() { subEl.dir = RTL[target] ? 'rtl' : 'ltr'; }
+  function setTarget(code) { target = code; applyDir(); luna('lang', SVC + 'setLanguage', { lang: code }); }
+
+  var K = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40 };
+  var PLACE_IDS = ['bottom', 'above', 'cover'];
+  var STEP_IDS = ['welcome', 'language', 'hdmi', 'key', 'place', 'ready'];
+  var wiz = { open: false, step: 0, r: 0, c: 0, rows: [], hasKey: false, url: '', qr: '', showQr: false, msg: '', single: false };
+  var menu = { open: false, i: 0 };
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function placeIndex() { for (var i = 0; i < PLACE_IDS.length; i++) if (PLACE_IDS[i] === placement) return i; return 0; }
+  function placeName(id) { return t('place.' + id); }
+  function setPlace(p) {
+    placement = p;
+    luna('place', SVC + 'setPlacement', { placement: p });
+    if (subEl.style.display !== 'none') { placeBox(lastBbox); reportRect(); }
+  }
+  function setPort(n) {
+    port = n; showHdmi(port);
+    luna('setinput', SVC + 'setInput', { port: port });   // seçim hatırlansın
+  }
+  function exitApp() {
+    // Çıkış: TV'nin HDMI uygulamasını açıkça başlat (kendiliğinden dönüş siyah ekranda takılıyor).
+    luna('stop', SVC + 'stop', {});
+    luna('exit', SVC + 'showInput', { port: port });
+  }
+  function btn(label, act, o) { o = o || {}; return { label: label, sub: o.sub, act: act, sel: o.sel, primary: o.primary, off: o.off, cls: o.cls }; }
+  function navRow(list) { list.isNav = true; return list; }
+
+  // Anahtar bilgisi (QR adresi) servisten alınır
+  function loadKeyInfo() {
+    luna('setup', SVC + 'setupInfo', {}, function (r) {
+      wiz.hasKey = !!r.hasKey; wiz.url = r.url || '';
+      wiz.qr = '';
+      if (wiz.url) { try { var qr = qrcode(0, 'M'); qr.addData(wiz.url); qr.make(); wiz.qr = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true }); } catch (e) {} }
+      if (wiz.open && wiz.step === 3) renderWiz(true);
+    });
+  }
+
+  // Her adımın içeriği: başlık, açıklama, gövde, buton satırları ve ilk odak
+  function wizModel() {
+    var s = wiz.step, i, j;
+    var back = btn(t('btn.back'), function () { if (wiz.single) closeWizard(); else wizGo(s - 1); });
+    var next = btn(t('btn.next'), function () { if (wiz.single) closeWizard(); else wizGo(s + 1); }, { primary: true });
+    if (s === 0) {
+      return { title: '<img src="img/logo-96.png" alt="">Translate<b>OS</b>', lead: t('welcome.lead'), body: '',
+        rows: [navRow([btn(t('btn.start'), function () { wizGo(1); }, { primary: true })])], focus: [0, 0] };
+    }
+    if (s === 1) {   // çeviri dili
+      var rows = [], fr = 0, fc = 0, row = [];
+      for (i = 0; i < LANG_LIST.length; i++) {
+        (function (L, idx) {
+          if (L[0] === target) { fr = rows.length; fc = row.length; }
+          row.push(btn(L[1], function () { setTarget(L[0]); renderWiz(); }, { sub: L[2], sel: L[0] === target, cls: 'lang' }));
+        })(LANG_LIST[i], i);
+        if (row.length === 5 || i === LANG_LIST.length - 1) { rows.push(row); row = []; }
+      }
+      rows.push(navRow([back, next]));
+      return { title: t('lang.title'), lead: esc(t('lang.lead')) + '  ✔ ' + esc(t('lang.chosen', langInfo(target)[1])), body: '', rows: rows, focus: [fr, fc] };
+    }
+    if (s === 2) {   // HDMI
+      var opts = [btn(t('hdmi.auto'), function () {
+        wiz.msg = t('hdmi.searching'); renderWiz();
+        luna('pick', SVC + 'pickInput', {}, function (r) {
+          if (r && r.port) { port = r.port; showHdmi(port); luna('setinput', SVC + 'setInput', { port: port }); wiz.msg = t('hdmi.found', port); } else { wiz.msg = t('hdmi.none'); }
+          if (wiz.open && wiz.step === 2) renderWiz();
+        });
+      }, { sub: t('hdmi.autoSub') })];
+      for (j = 1; j <= 4; j++) (function (n) { opts.push(btn('HDMI ' + n, function () { setPort(n); wiz.msg = t('hdmi.chosen', n); renderWiz(); }, { sel: port === n })); })(j);
+      return { title: t('hdmi.title'), lead: esc(t('hdmi.lead')) + (wiz.msg ? '  ✔ ' + esc(wiz.msg) : ''), body: '', rows: [opts, navRow([back, next])], focus: [0, port] };
+    }
+    if (s === 3) {   // Gemini anahtarı
+      if (wiz.hasKey && !wiz.showQr) {
+        return { title: t('key.title'), lead: '', body: '<div class="ok">' + esc(t('key.ready')) + '</div><div class="lead">' + esc(t('key.readyLead')) + '</div>',
+          rows: [[btn(t('key.change'), function () { wiz.showQr = true; renderWiz(true); })], navRow([back, next])], focus: [1, 1] };
+      }
+      var bodyK = '<div class="split"><div class="qr">' + (wiz.qr || '<div style="width:300px;height:300px"></div>') + '</div><div><ol>' +
+        '<li>' + esc(t('key.s1')) + '</li><li>' + esc(t('key.s2')) + '</li><li>' + t('key.s3') + '</li></ol>' +
+        '<div class="url">' + esc(wiz.url || t('key.preparing')) + '</div></div></div>';
+      return { title: t('key.title'), lead: esc(t('key.lead')), body: bodyK,
+        rows: [navRow([back, wiz.hasKey ? next : btn(t('btn.next'), null, { off: true })])], focus: [0, 0] };
+    }
+    if (s === 4) {   // çeviri yeri
+      var po = [];
+      for (i = 0; i < PLACE_IDS.length; i++) (function (id) { po.push(btn(placeName(id), function () { setPlace(id); renderWiz(); }, { sel: placement === id })); })(PLACE_IDS[i]);
+      return { title: t('place.title'), lead: t('place.lead'), body: '<div class="desc">' + esc(t('place.' + PLACE_IDS[placeIndex()] + 'D')) + '</div>',
+        rows: [po, navRow([back, next])], focus: [0, placeIndex()] };
+    }
+    return { title: t('ready.title'), lead: esc(t('ready.lead')),
+      body: '<div class="sum"><div><span>' + esc(t('ready.hdmi')) + '</span>HDMI ' + port + '</div><div><span>' + esc(t('ready.key')) + '</span>' + esc(wiz.hasKey ? t('ready.yes') : t('ready.no')) + '</div>' +
+        '<div><span>' + esc(t('ready.lang')) + '</span>' + esc(langInfo(target)[1]) + '</div><div><span>' + esc(t('ready.place')) + '</span>' + esc(placeName(placement)) + '</div></div>' +
+        '<div class="desc">' + t('ready.tip') + '</div>',
+      rows: [navRow([back, btn(t('btn.finish'), function () { store.set('wizDone', '1'); closeWizard(); status(t('toast.ready'), 5000); }, { primary: true })])], focus: [0, 1] };
+  }
+
+  function renderWiz(resetFocus) {
+    var m = wizModel();
+    wiz.rows = m.rows;
+    if (resetFocus) { wiz.r = m.focus[0]; wiz.c = m.focus[1]; }
+    wiz.r = Math.max(0, Math.min(wiz.r, m.rows.length - 1));
+    wiz.c = Math.max(0, Math.min(wiz.c, m.rows[wiz.r].length - 1));
+    var dots = '';
+    if (!wiz.single) for (var i = 0; i < STEP_IDS.length; i++) dots += '<div class="dot' + (i < wiz.step ? ' done' : i === wiz.step ? ' on' : '') + '"></div>';
+    var rowsHtml = '';
+    for (var r = 0; r < m.rows.length; r++) {
+      rowsHtml += '<div class="' + (m.rows[r].isNav ? 'nav' : 'opts') + '">';
+      for (var c = 0; c < m.rows[r].length; c++) {
+        var b = m.rows[r][c];
+        rowsHtml += '<div class="wbtn' + (b.cls ? ' ' + b.cls : '') + (b.sel ? ' sel' : '') + (b.primary ? ' primary' : '') + (b.off ? ' off' : '') + (r === wiz.r && c === wiz.c ? ' focus' : '') + '">' + esc(b.label) + (b.sub ? '<small>' + esc(b.sub) + '</small>' : '') + '</div>';
+      }
+      rowsHtml += '</div>';
+    }
+    wizCard.innerHTML = (dots ? '<div class="dots">' + dots + '</div><div class="stepname">' + (wiz.step + 1) + ' / ' + STEP_IDS.length + ' · ' + esc(t('step.' + STEP_IDS[wiz.step])) + '</div>' : '') +
+      '<h2>' + m.title + '</h2>' + (m.lead ? '<p class="lead">' + m.lead + '</p>' : '') + m.body + rowsHtml +
+      '<div class="hint">' + esc(t('nav.hint')) + '</div>';
+  }
+  function wizGo(n) {
+    wiz.step = Math.max(0, Math.min(STEP_IDS.length - 1, n)); wiz.msg = ''; wiz.showQr = false;
+    if (wiz.step === 3) loadKeyInfo();
+    renderWiz(true);
+  }
+  function openWizard(step, single) {
+    if (wiz.open) return;   // sihirbaz zaten açık: adımlar sırayla ilerler
+    toggleMenu(false);
+    wiz.open = true; wiz.single = !!single; wizEl.style.display = 'block';
+    badgeEl.style.opacity = '0'; statusEl.style.display = 'none';
+    wiz.step = step || 0; wiz.msg = ''; wiz.showQr = false;
+    if (wiz.step === 3) loadKeyInfo();
+    renderWiz(true);
+  }
+  function closeWizard() { wiz.open = false; wiz.single = false; wizEl.style.display = 'none'; }
+  function wizKey(e) {
+    var k = e.keyCode, rows = wiz.rows;
+    if (k === K.LEFT) wiz.c = Math.max(0, wiz.c - 1);
+    else if (k === K.RIGHT) wiz.c = Math.min(rows[wiz.r].length - 1, wiz.c + 1);
+    else if (k === K.UP) wiz.r = Math.max(0, wiz.r - 1);
+    else if (k === K.DOWN) wiz.r = Math.min(rows.length - 1, wiz.r + 1);
+    else if (k === KEY.OK) { var b = rows[wiz.r] && rows[wiz.r][wiz.c]; if (b && !b.off && b.act) b.act(); e.preventDefault(); return; }
+    else if (k === KEY.BACK) {
+      e.preventDefault();
+      if (wiz.single) closeWizard();
+      else if (wiz.step > 0) wizGo(wiz.step - 1);
+      else if (store.get('wizDone')) closeWizard(); else exitApp();
+      return;
+    } else return;
+    wiz.c = Math.min(wiz.c, rows[wiz.r].length - 1);
+    renderWiz(); e.preventDefault();
+  }
+
+  // --- Menü (OK / Yeşil) ---
+  function menuItems() {
+    var uiVals = ['auto'].concat(UI_CODES), cur = store.get('ui') || 'auto';
+    return [
+      { label: t('menu.place'), value: placeName(placement), cycle: true, act: function (d) { setPlace(PLACE_IDS[(placeIndex() + d + PLACE_IDS.length) % PLACE_IDS.length]); } },
+      { label: t('menu.hdmi'), value: 'HDMI ' + port, cycle: true, act: function (d) { setPort(((port - 1 + d + 4) % 4) + 1); } },
+      { label: t('menu.lang'), value: langInfo(target)[1] + ' ▸', act: function () { openWizard(1, true); } },
+      { label: t('menu.key'), value: (wiz.hasKey ? t('menu.yes') : t('menu.no')) + ' ▸', act: function () { openWizard(3, true); } },
+      { label: t('menu.ui'), value: cur === 'auto' ? t('ui.auto') : I18N[cur].name, cycle: true, act: function (d) {
+        var i = uiVals.indexOf(cur); if (i < 0) i = 0; var v = uiVals[(i + d + uiVals.length) % uiVals.length];
+        store.set('ui', v === 'auto' ? '' : v); } },
+      { label: t('menu.wizard'), value: '▸', act: function () { openWizard(0); } },
+      { label: t('menu.exit'), value: '▸', act: exitApp }
+    ];
+  }
+  function renderMenu() {
+    var items = menuItems(), html = '<h1><img src="img/logo-96.png" alt="">Translate<b>OS</b></h1>';
+    for (var i = 0; i < items.length; i++) html += '<div class="mi' + (i === menu.i ? ' focus' : '') + '"><span>' + esc(items[i].label) + '</span><span>' + (items[i].cycle ? '◀ ' : '') + esc(items[i].value) + (items[i].cycle ? ' ▶' : '') + '</span></div>';
+    menuEl.innerHTML = html + '<div class="tip">' + t('menu.tip') + '</div><div class="tip" style="font-size:14px;opacity:.7">TranslateOS · AGPL-3.0 · © 2026 Emrah AYDIN and contributors</div>';
+  }
   function refreshMenu() {
     luna('stats', SVC + 'stats', {}, function (r) {
       if (r.placement) placement = r.placement;
-      document.getElementById('m-place').textContent = PLACE_NAME[placement] || 'En altta';
-      if (r.placement) placement = r.placement;
+      if (r.lang && store.get('wizDone')) { target = r.lang; applyDir(); }
+      if (r.mode) wiz.hasKey = r.mode === 'own' || wiz.hasKey;
+      if (menu.open) renderMenu();
     });
   }
+  var menuCloseTimer = null;
   function toggleMenu(show) {
-    var open = show === undefined ? menuEl.style.display !== 'block' : show;
-    menuEl.style.display = open ? 'block' : 'none';
-    clearInterval(menuTimer);
+    var open = show === undefined ? !menu.open : show;
+    if (open && wiz.open) return;
+    menu.open = open; menuEl.style.display = open ? 'block' : 'none';
     clearTimeout(menuCloseTimer);
-    if (open) {
-      refreshMenu(); menuTimer = setInterval(refreshMenu, 2000);
-      menuCloseTimer = setTimeout(function () { toggleMenu(false); }, 10000);   // oyunu kapatmasın
-    }
+    if (open) { menu.i = 0; renderMenu(); refreshMenu(); menuCloseTimer = setTimeout(function () { toggleMenu(false); }, 15000); }   // oyunu kapatmasın
+  }
+  function menuKey(e) {
+    var k = e.keyCode, items = menuItems(), it = items[menu.i];
+    clearTimeout(menuCloseTimer); menuCloseTimer = setTimeout(function () { toggleMenu(false); }, 15000);
+    if (k === K.UP) menu.i = (menu.i + items.length - 1) % items.length;
+    else if (k === K.DOWN) menu.i = (menu.i + 1) % items.length;
+    else if (k === K.LEFT) { if (it.cycle) it.act(-1); }
+    else if (k === K.RIGHT) { if (it.cycle) it.act(1); }
+    else if (k === KEY.OK) { if (it.cycle) it.act(1); else it.act(); }
+    else if (k === KEY.BACK || k === KEY.GREEN) { toggleMenu(false); e.preventDefault(); return; }
+    if (menu.open) renderMenu();
+    e.preventDefault();
   }
 
   // --- Başlangıç ---
@@ -233,10 +443,12 @@
   // Açılış: sol üstte rozet + kısa tuş ipucu. TV uygulamayı arka planda bekletip yeniden öne getirdiğinde de gösterilir.
   var welcomeTimer = null;
   function welcome() {
+    if (wiz.open) return;
+    if (!store.get('wizDone')) { setTarget(target); openWizard(0); return; }   // ilk açılış: adım adım kurulum
     badgeEl.style.opacity = '1';
     clearTimeout(welcomeTimer);
     welcomeTimer = setTimeout(function () { badgeEl.style.opacity = '0'; }, 6000);
-    status('Menüyü açmak için kumandadan OK tuşuna basın', 7000);
+    status(t('status.hint'), 7000);
   }
   welcome();
   var lastResume = 0;
@@ -255,22 +467,14 @@
     if (wasHidden) { wasHidden = false; resumed(); }
   });
 
-  // --- Kurulum ekranı (QR) ---
-  var setupEl = document.getElementById('setup');
-  function showSetup() {
-    luna('setup', SVC + 'setupInfo', {}, function (r) {
-      if (!r.url) { status('TV ağ adresi bulunamadı', 5000); return; }
-      try {
-        var qr = qrcode(0, 'M'); qr.addData(r.url); qr.make();
-        document.getElementById('setup-qr').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
-      } catch (e) { document.getElementById('setup-qr').textContent = ''; }
-      document.getElementById('setup-url').textContent = r.url;
-      setupEl.style.display = 'block';
-      toggleMenu(false);
-    });
+  function friendlyError(err) {
+    err = String(err || '');
+    if (/HTTP 402/.test(err)) return t('err.402');
+    if (/HTTP 429/.test(err)) return t('err.429');
+    if (/HTTP (400|401|403)/.test(err)) return t('err.auth');
+    if (/HTTP 404/.test(err)) return t('err.404');
+    return t('err.net') + (err ? '  (' + err + ')' : '');
   }
-  function hideSetup() { setupEl.style.display = 'none'; }
-
   // Servise abone ol; servis düşer ya da abonelik koparsa kendiliğinden yeniden bağlan.
   var resubTimer = null;
   function subscribe() {
@@ -278,17 +482,23 @@
     if (bridges.start) { try { bridges.start.cancel(); } catch (e) {} }   // eski aboneliği kapat (çift bağlantı olmasın)
     luna('start', SVC + 'start', { subscribe: true }, function (r) {
       if (r.returnValue === false) {
-        status('Servis yeniden bağlanıyor…', 3000);
+        status(t('status.reconnect'), 3000);
         resubTimer = setTimeout(subscribe, 1000);
         return;
       }
-      if (r.status === 'pairing') status('TV\'de çıkan izin isteğini onayla', 0);
-      if (r.status === 'nokey' || (r.status === 'started' && r.hasKey === false && !r.keyless)) showSetup();
-      if (r.status === 'quota') status(r.scope === 'global' ? 'Bugünlük ortak çeviri kotası doldu. Mavi tuşla kendi ücretsiz Gemini anahtarını girebilirsin.' : 'Bu TV\'nin bugünlük çeviri kotası doldu. Mavi tuşla kendi ücretsiz Gemini anahtarını girebilirsin.', 10000);
-      if (r.status === 'keySaved') { hideSetup(); status('Anahtar kaydedildi, çeviri başladı', 4000); }
-      if (r.status === 'trFail') status(r.online ? 'Çeviri yapılamıyor: Google\'a ulaşılamıyor. Biraz sonra kendiliğinden düzelir.' : 'İnternet bağlantısı yok; çeviri yapılamıyor. TV\'nin Wi-Fi bağlantısını kontrol et.', 0);
-      if (r.status === 'trOk') status('Çeviri yeniden çalışıyor', 3000);
-      if (r.status === 'captureFailed') status('Bu TV ekran görüntüsü vermiyor; çeviri yapılamıyor. Lütfen GitHub\'da bildir.', 0);
+      if (r.status === 'pairing') status(t('status.pair'), 0);
+      if (r.hasKey !== undefined) wiz.hasKey = !!r.hasKey;
+      if (r.status === 'nokey' || (r.status === 'started' && r.hasKey === false && !r.keyless)) openWizard(3, !!store.get('wizDone'));
+      if (r.lang && store.get('wizDone')) { target = r.lang; applyDir(); }
+      if (r.status === 'keySaved') {
+        wiz.hasKey = true;
+        if (wiz.open && wiz.step === 3) { wiz.showQr = false; if (wiz.single) { closeWizard(); status(t('key.savedToast'), 3000); } else { wizGo(4); status(t('key.savedToast'), 3000); } }
+        else status(t('key.savedToast2'), 4000);
+      }
+      if (r.status === 'quota') status(t('status.quota'), 10000);
+      if (r.status === 'trFail') status(r.online ? friendlyError(r.err) : t('status.offline'), 0);
+      if (r.status === 'trOk') status(t('status.ok'), 3000);
+      if (r.status === 'captureFailed') status(t('status.capture'), 0);
       if (r.clear) hideSub();
       if (r.pending) pendingSub(r.bbox, r.peek);
       else if (r.peek && subEl.style.display !== 'none') { setAlpha(r.soft ? ALPHA_SOFT : ALPHA_PEEK); reportRect(true); }   // soft: düzenli kontrol, göze daha az belli   // eski Türkçe kalır, kutu bir an açılır
@@ -313,35 +523,30 @@
       if (r.placement) placement = r.placement;
       if (r.returnValue === false || r.running === false) subscribe();
     });
-    if (Date.now() - lastOk > 30000) { lastOk = Date.now(); status('TranslateOS yeniden başlatılıyor…', 4000); subscribe(); }
+    if (Date.now() - lastOk > 30000) { lastOk = Date.now(); status(t('status.restart'), 4000); subscribe(); }
   }, 10000);
 
   document.addEventListener('keydown', function (e) {
-    if (e.keyCode === KEY.YELLOW) {
-      placement = placement === 'bottom' ? 'above' : placement === 'above' ? 'cover' : 'bottom';
-      luna('place', SVC + 'setPlacement', { placement: placement });
-      if (subEl.style.display !== 'none') { placeBox(lastBbox); reportRect(); }
-      status('Çeviri yeri: ' + PLACE_LONG[placement], 3000);
-      if (menuEl.style.display === 'block') refreshMenu();
+    var k = e.keyCode;
+    if (k >= 49 && k <= 52) {   // 1–4: HDMI girişi (her yerde)
+      setPort(k - 48); status('HDMI ' + port, 2000);
+      if (wiz.open && wiz.step === 1) { wiz.msg = 'HDMI ' + port + ' seçildi'; renderWiz(); }
+      if (menu.open) renderMenu();
+      return;
+    }
+    if (wiz.open) { wizKey(e); return; }
+    if (menu.open && (k === K.LEFT || k === K.UP || k === K.RIGHT || k === K.DOWN || k === KEY.OK || k === KEY.BACK || k === KEY.GREEN)) { menuKey(e); return; }
+    if (k === KEY.YELLOW) {
+      setPlace(PLACE_IDS[(placeIndex() + 1) % PLACE_IDS.length]);
+      status(t('status.position', t('place.' + placement + 'Long')), 3000);
+      if (menu.open) renderMenu();
       e.preventDefault();
-    } else if (e.keyCode === KEY.BLUE) {
-      if (setupEl.style.display === 'block') hideSetup(); else showSetup();
-      e.preventDefault();
-    } else if (e.keyCode === KEY.GREEN || e.keyCode === KEY.OK) {
-      toggleMenu();
-      e.preventDefault();
-    } else if (e.keyCode === KEY.BACK) {
-      e.preventDefault();
-      if (setupEl.style.display === 'block') { hideSetup(); return; }
-      if (menuEl.style.display === 'block') { toggleMenu(false); return; }
-      // Çıkış: TV'nin HDMI uygulamasını açıkça başlat (kendiliğinden dönüş siyah ekranda takılıyor).
-      luna('stop', SVC + 'stop', {});
-      luna('exit', SVC + 'showInput', { port: port });
-    } else if (e.keyCode >= 49 && e.keyCode <= 52) {
-      port = e.keyCode - 48;
-      showHdmi(port);
-      luna('setinput', SVC + 'setInput', { port: port });   // seçim hatırlansın
-      status('HDMI ' + port, 2000);
+    } else if (k === KEY.BLUE) {
+      openWizard(3, true); e.preventDefault();
+    } else if (k === KEY.GREEN || k === KEY.OK) {
+      toggleMenu(); e.preventDefault();
+    } else if (k === KEY.BACK) {
+      e.preventDefault(); exitApp();
     }
   });
 })();

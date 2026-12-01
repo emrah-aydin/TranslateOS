@@ -19,9 +19,6 @@ service/memory.json
 service/fp.json
 service/settings.json
 
-# Kurulum programı derleme çıktıları
-installer/build/
-installer/.cache/
 service/*.tmp
 
 # Sunucu: hesaba özel ayar ve yerel dosyalar
@@ -30,10 +27,3 @@ server/.wrangler/
 server/.dev.vars
 service/shared.json
 
-# Android kurulum uygulaması: yerel ayar, imza, derleme çıktıları
-android/local.properties
-android/keystore.properties
-android/.gradle/
-android/build/
-android/app/build/
-android/app/src/main/assets/app.ipk

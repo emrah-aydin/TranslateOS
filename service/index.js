@@ -1,14 +1,16 @@
-// TranslateOS altyazı servisi (TV üzerinde, Node 20).
+// TranslateOS altyazı servisi (webOS TV 5 / Node.js 8.12 uyumlu).
 // Döngü: TV ekran görüntüsü (SSAP executeOneShot) → altyazı bandı değişti mi? → Gemini (oku + çevir) → uygulamaya bildir.
 'use strict';
 var Service = require('webos-service');
 var fs = require('fs');
 var path = require('path');
 var https = require('https');
+var URLCtor = require('url').URL;
 var WebSocket = require('ws');
 var jpeg = require('jpeg-js');
 
 var service = new Service('com.translateos.app.service');
+console.log('[translateos] runtime=' + process.version + ' arch=' + process.arch + ' platform=' + process.platform);
 process.on('uncaughtException', function (e) { try { log('ÇÖKME: ' + (e && e.stack || e)); } catch (x) {} });
 process.on('unhandledRejection', function (e) { try { log('YAKALANMAYAN: ' + (e && e.stack || e)); } catch (x) {} });
 var lastBeat = 0, loopStage = 'başlamadı';
@@ -62,8 +64,15 @@ function emit(o) {
     try { m.respond(Object.assign({ returnValue: true }, o)); return true; } catch (e) { return false; }
   });
 }
+var FILE_LOG = '/tmp/translateos.log';
+function fileLog(s) {   // TV'de journalctl yok: hatalar /tmp/translateos.log dosyasına da yazılır (tail -f ile izlenebilir)
+  try {
+    try { if (fs.statSync(FILE_LOG).size > 200000) fs.writeFileSync(FILE_LOG, ''); } catch (e) {}
+    fs.appendFileSync(FILE_LOG, new Date().toISOString() + ' ' + s + '\n');
+  } catch (e) {}
+}
 function log(s) {
-  console.log('[translateos] ' + s); emit({ log: s });
+  console.log('[translateos] ' + s); fileLog(s); emit({ log: s });
   if (CONFIG.debugReceiver) {  // isteğe bağlı: geliştirme sırasında günlüğü bilgisayara gönder
     try {
       var hp = CONFIG.debugReceiver.split(':'), data = Buffer.from(JSON.stringify({ log: '[svc] ' + s }));
@@ -248,30 +257,49 @@ async function getSession() {
 }
 
 async function captureFrame() {
-  var s = await getSession();
-  var r = await s.request('ssap://tv/executeOneShot', { path: '/tmp/capture.jpg', method: 'DISPLAY', format: 'JPG' });
-  if (!r || !r.imageUri) throw new Error('yakalama: ' + JSON.stringify(r).slice(0, 120));
-  return httpsGetBuffer(r.imageUri);
+  var s = null, last = null;
+  try { s = await getSession(); } catch (e) { last = { error: e.message }; }
+  // webOS 4/5 firmware'lerinde DISPLAY yakalama bazı sürümlerde width/height verilmeden
+  // CAPTURE_ERROR_03 döndürüyor. Önce hafif 960x540, gerekirse 1920x1080 dene.
+  var sizes = [{ width: 960, height: 540 }, { width: 1920, height: 1080 }];
+  if (s) {
+    for (var i = 0; i < sizes.length; i++) {
+      var payload = { path: '/tmp/translateos-capture.jpg', method: 'DISPLAY', format: 'JPG',
+        width: sizes[i].width, height: sizes[i].height };
+      try {
+        var r = await s.request('ssap://tv/executeOneShot', payload);
+        if (r && r.imageUri) return await httpsGetBuffer(r.imageUri);
+        last = r;
+        log('SSAP yakalama ' + sizes[i].width + 'x' + sizes[i].height + ' başarısız: ' + JSON.stringify(r).slice(0, 140));
+      } catch (e) { last = { error: e.message }; }
+    }
+  }
+  // Bazı eski webOS sürümleri SSAP yerine legacy Luna capture servislerinden birini sunar.
+  // Servis erişimi reddedilirse bu denemeler zararsız biçimde başarısız olur ve hata loglanır.
+  var endpoints = ['luna://com.webos.service.capture/executeOneShot', 'luna://com.webos.service.tv.capture/executeOneShot'];
+  for (var j = 0; j < endpoints.length; j++) {
+    try {
+      var lp = await lunaCall(endpoints[j], { path: '/tmp/translateos-capture.jpg', method: 'DISPLAY',
+        format: 'JPG', width: 960, height: 540 });
+      if (lp && lp.returnValue) {
+        var local = await new Promise(function (resolve, reject) {
+          fs.readFile('/tmp/translateos-capture.jpg', function (err, data) { if (err) reject(err); else resolve(data); });
+        });
+        if (local && local.length) { log('Screen capture OK (legacy Luna service)'); return local; }
+      }
+      last = lp;
+    } catch (e) { last = { error: e.message }; }
+  }
+  throw new Error('ekran yakalama başarısız: ' + JSON.stringify(last).slice(0, 180));
 }
 
-// --- Görüntü çözme: WebAssembly (mozjpeg) ~5 kat hızlı; yüklenemezse jpeg-js ---
-var wasmDecode = null, decoderTried = false;
+// webOS TV 5'in Node.js 8.12 sürümü dynamic import / ESM tabanlı mozjpeg modülünü
+// ayrıştıramaz. Bu nedenle eski Node sürümlerinde de çalışan saf JS jpeg-js kullanılır.
 async function initDecoder() {
-  if (decoderTried) return; decoderTried = true;
-  try {
-    var dir = path.join(__dirname, 'node_modules', '@jsquash', 'jpeg');
-    var mod = await import('file://' + path.join(dir, 'decode.js'));
-    await mod.init(await WebAssembly.compile(fs.readFileSync(path.join(dir, 'codec', 'dec', 'mozjpeg_dec.wasm'))));
-    wasmDecode = mod.default;
-    log('Hızlı görüntü çözücü hazır (WebAssembly)');
-  } catch (e) { log('WebAssembly çözücü yüklenemedi, jpeg-js kullanılıyor: ' + e.message); }
+  log('Uyumlu JPEG çözücü hazır (jpeg-js; Node ' + process.version + ')');
 }
-async function decodeJpeg(buf) {
-  if (wasmDecode) {
-    var im = await wasmDecode(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length));
-    return { data: im.data, width: im.width, height: im.height };
-  }
-  return jpeg.decode(buf, { useTArray: true });
+function decodeJpeg(buf) {
+  return Promise.resolve(jpeg.decode(buf, { useTArray: true }));
 }
 
 // --- Bölge, imza, kırpma ---
@@ -519,11 +547,7 @@ function cropForGemini(img, box, sh) {
 // 10 kat parlatılarak okunmaya devam eder; değişirse yeniden çevrilir, kaybolursa Türkçe de kalkar.
 var HELP_ENABLED = CONFIG.help === true;   // şimdilik kapalı (v2): açmak için config.local.json { "help": true }
 var HELP_REGION = { x0: 0.02, x1: 0.50, y0: 0.02, y1: 0.36 };
-var HELP_PROMPT = 'This is the top-left corner of a video game screen. If it contains a help, tip or mission instruction text box, ' +
-  'return the exact English text and its natural Turkish translation as JSON {"en":"...","tr":"..."}. Controller button icons ' +
-  'must be written as (X), (O), (△), (□), (L1), (R1), (L2), (R2), (L3), (R3), (OPTIONS), (TOUCHPAD), (UP), (DOWN), (LEFT), (RIGHT) ' +
-  'in both texts, placed where they belong grammatically in Turkish. Translate ONLY into Turkish, uncensored, using correct TDK ' +
-  'spelling. Keep names and places as they are. If there is no such text box, return {"en":"","tr":""}.';
+var HELP_PROMPT = '';   // buildPrompts() hedef dile göre doldurur
 var help = { shownSig: null, rebase: false, visible: false, busy: false, lastCheck: 0, emptyCount: 0, shade: null };
 function helpHide(why) {
   if (!help.visible) return;
@@ -558,8 +582,8 @@ function helpTick(img) {
     if (res.status !== 200) { log('ipucu çevirisi alınamadı (' + res.status + ')'); return; }
     var j = JSON.parse(res.text), text = j.candidates && j.candidates[0] && j.candidates[0].content.parts.map(function (p) { return p.text || ''; }).join('');
     var o = {}; try { o = JSON.parse(text || '{}'); } catch (e) {} if (Array.isArray(o)) o = o[0] || {};   // model bazen [{...}] döndürüyor
-    var en = String(o.en || '').trim(), tr = String(o.tr || '').trim();
-    if (!en || !tr || !cleanTurkish(tr.replace(/[△□○×]/g, ''))) { if (!help.visible) help.shownSig = seenSig; return; }
+    var en = String(o.src || o.en || '').trim(), tr = String(o.out || o.tr || '').trim();
+    if (!en || !tr || !cleanOut(tr.replace(/[△□○×]/g, ''))) { if (!help.visible) help.shownSig = seenSig; return; }
     var known = memLookup(normEn(en)); if (known) tr = known; else remember(en, tr);
     help.shownSig = seenSig; help.rebase = true; help.visible = true;
     emit({ help: { tr: tr, x0: bb.x0, y0: bb.y0, x1: bb.x1, y1: bb.y1 } });
@@ -574,26 +598,59 @@ service.register('helpRect', function (m) {
 });
 
 // --- Gemini ---
-var PROMPT = 'This is the bottom strip of a video game frame. If it contains an English dialogue subtitle (usually white, centered, ' +
-  'possibly two lines), return the exact English text and its Turkish translation. ' +
-  'Rules: translate ONLY into Turkish, never into any other language. Do not censor, soften, skip or summarize anything. ' +
-  'Keep the tone EXACTLY: swear words, slurs and insults that ARE in the English must be translated with equally strong natural Turkish ones, ' +
-  'never softened ("Shut the fuck up" = "Kapa çeneni amına koyayım", "piece of shit" = "bok herif", "motherfucker" = "orospu çocuğu", "fuck!" = "siktir!"), ' +
-  'but NEVER add swearing, insults or crude words that are not in the English (no "amk", "amına koyayım", "siktir", "defol" unless the English has a matching word). ' +
-  'Mild words stay mild: "whoa"/"jeez" = "vay be"/"hay Allah", "man"/"dude"/"bro" = "dostum"/"kanka", "heck" = "ne halt", "get out/get in" = "çık/bin". ' +
-  'Mission objectives are neutral commands ("Get in the sea plane" = "Deniz uçağına bin"). ' +
-  'If the text is still appearing or its last word is visibly cut off, return empty strings. ' +
-  'Keep names and places as they are. Make it sound like natural spoken Turkish game subtitles. ' +
-  'Use correct standard Turkish spelling (TDK rules), e.g. "terk edilmiş", "her şey", "bir şey" are written separately. ' +
-  'A dialogue subtitle is a spoken line, not a lone character name. If two speakers\' lines are shown together (the second line is often grey), ' +
-  'return BOTH: in "en" the two lines separated by \\n, and in "tr" their two translations separated by \\n, in the same order. Single-word exclamations and very short lines ' +
-  '(e.g. "Yay!", "Who?", "Gay!", "Shit.") are dialogue too and must be translated. Short mission objectives shown in the same place (e.g. "Get a car.", ' +
-  '"Lose the Cops.", "Go to the bike rental store.") count as subtitles too, but if a thin spoken dialogue line is also visible (objectives are bold, usually below it, often with a coloured word), return ONLY the dialogue line. Ignore HUD, minimap, location or street names, big mission titles, ' +
-  'phone screens, signs, license plates and any Turkish text. Part of the subtitle may be faint because it sits behind a ' +
-  'semi-transparent box; read it carefully. If the text is unreadable, garbled or not real English words, return empty strings ' +
-  'instead of guessing. If a line starts with a speaker name label (e.g. "JASON:" or a coloured name), put the name in "spk" (without the colon) and leave it OUT of "en" and "tr"; ' +
-  'for two speakers put both names in "spk" separated by \\n in the same order; if there is no name label, "spk" is empty. ' +
-  'Reply only JSON in this order: {"spk": "...", "en": "...", "tr": "..."}. If there is no English subtitle, reply {"en": "", "tr": ""}.';
+// --- Çeviri dili: kaynak dil otomatik algılanır, hedef dil ayarlanabilir (varsayılan: Türkçe) ---
+// code → [İngilizce ad (talimat için), alfabe]. TV arayüzündeki dil listesiyle (app/app.js LANG_LIST) aynı kodları kullanır.
+var LANGS = {
+  tr: ['Turkish', 'latin'], en: ['English', 'latin'], es: ['Spanish', 'latin'], fr: ['French', 'latin'], de: ['German', 'latin'],
+  it: ['Italian', 'latin'], pt: ['Portuguese', 'latin'], nl: ['Dutch', 'latin'], pl: ['Polish', 'latin'], ro: ['Romanian', 'latin'],
+  id: ['Indonesian', 'latin'], vi: ['Vietnamese', 'latin'], ru: ['Russian', 'cyrillic'], uk: ['Ukrainian', 'cyrillic'],
+  el: ['Greek', 'greek'], ar: ['Arabic', 'arabic'], fa: ['Persian', 'arabic'], he: ['Hebrew', 'hebrew'], hi: ['Hindi', 'devanagari'],
+  th: ['Thai', 'thai'], ja: ['Japanese', 'cjk'], ko: ['Korean', 'cjk'], 'zh-CN': ['Simplified Chinese', 'cjk'], 'zh-TW': ['Traditional Chinese', 'cjk']
+};
+var LANG = LANGS[SETTINGS.lang] ? SETTINGS.lang : 'tr';
+var PROMPT = '', CLEAN_OUT = /^$/;
+var SCRIPT_RANGES = {
+  latin: '', cyrillic: '\\u0400-\\u052F', greek: '\\u0370-\\u03FF\\u1F00-\\u1FFF',
+  arabic: '\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\uFB50-\\uFDFF\\uFE70-\\uFEFF\\u200C-\\u200F\\u202A-\\u202E',
+  hebrew: '\\u0590-\\u05FF\\uFB1D-\\uFB4F\\u200E\\u200F', devanagari: '\\u0900-\\u097F\\u200C\\u200D', thai: '\\u0E00-\\u0E7F',
+  cjk: '\\u3000-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\uAC00-\\uD7AF\\u1100-\\u11FF\\u3130-\\u318F\\uFF00-\\uFFEF'
+};
+// Çeviride yalnızca hedef alfabe (+ Latin: özel adlar), rakam ve noktalama olmalı; bozuk/yanlış alfabe varsa gösterme.
+// (Node 8.12'de \p{Script=...} yok: aralıklar elle yazıldı.)
+var CLEAN_BASE = 'A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F\\u1E00-\\u1EFF\\d\\s.,!?\'"“”‘’…\\-–—:;()%&/*+#@¡¿«»„‚‹›ªº♪♫';
+var TR_EXTRA = 'Turkish tone examples: swear words that ARE in the source must be rendered strongly (\"Shut the fuck up\" = \"Kapa çeneni amına koyayım\", \"piece of shit\" = \"bok herif\", ' +
+  '\"motherfucker\" = \"orospu çocuğu\", \"fuck!\" = \"siktir!\"), but NEVER add \"amk\", \"amına koyayım\", \"siktir\", \"defol\" unless the source has a matching word. ' +
+  'Mild words stay mild: \"whoa\"/\"jeez\" = \"vay be\"/\"hay Allah\", \"man\"/\"dude\"/\"bro\" = \"dostum\"/\"kanka\", \"heck\" = \"ne halt\", \"get out/get in\" = \"çık/bin\". ' +
+  'Mission objectives are neutral commands (\"Get in the sea plane\" = \"Deniz uçağına bin\"). ' +
+  'Use correct standard Turkish spelling (TDK rules), e.g. \"terk edilmiş\", \"her şey\", \"bir şey\" are written separately. ';
+function buildPrompts() {
+  var T = LANGS[LANG][0];
+  PROMPT = 'This is the bottom strip of a video game frame. If it contains a dialogue subtitle (usually white, centered, possibly two lines) in any language ' +
+    '(detect the language yourself), return the exact subtitle text as \"src\" and its ' + T + ' translation as \"out\". ' +
+    'Rules: translate ONLY into ' + T + ', never into any other language. If the subtitle is already written in ' + T + ', return empty strings. ' +
+    'Do not censor, soften, skip or summarize anything. Keep the tone EXACTLY: swear words, slurs and insults that ARE in the source must be translated with ' +
+    'equally strong, natural ' + T + ' ones, never softened, but NEVER add swearing, insults or crude words that are not in the source. Mild interjections and slang stay mild. ' +
+    'Mission objectives are neutral commands. If the text is still appearing or its last word is visibly cut off, return empty strings. ' +
+    'Keep names and places as they are. Make it sound like natural spoken ' + T + ' game subtitles, with correct standard spelling and grammar. ' +
+    (LANG === 'tr' ? TR_EXTRA : '') +
+    'A dialogue subtitle is a spoken line, not a lone character name. If two speakers\' lines are shown together (the second line is often grey), ' +
+    'return BOTH: in \"src\" the two lines separated by \\n, and in \"out\" their two translations separated by \\n, in the same order. Single-word exclamations and very short lines ' +
+    '(e.g. \"Yay!\", \"Who?\", \"Shit.\") are dialogue too and must be translated. Short mission objectives shown in the same place (e.g. \"Get a car.\", ' +
+    '\"Lose the Cops.\") count as subtitles too, but if a thin spoken dialogue line is also visible (objectives are bold, usually below it, often with a coloured word), return ONLY the dialogue line. Ignore HUD, minimap, location or street names, big mission titles, ' +
+    'phone screens, signs, license plates and any text that is already in ' + T + ' (that is our own overlay). Part of the subtitle may be faint because it sits behind a ' +
+    'semi-transparent box; read it carefully. If the text is unreadable, garbled or not real words, return empty strings ' +
+    'instead of guessing. If a line starts with a speaker name label (e.g. \"JASON:\" or a coloured name), put the name in \"spk\" (without the colon) and leave it OUT of \"src\" and \"out\"; ' +
+    'for two speakers put both names in \"spk\" separated by \\n in the same order; if there is no name label, \"spk\" is empty. ' +
+    'Put the ISO 639-1 code of the source language in \"lang\" (e.g. \"en\"). ' +
+    'Reply only JSON in this order: {\"spk\": \"...\", \"lang\": \"...\", \"src\": \"...\", \"out\": \"...\"}. If there is no subtitle, reply {\"src\": \"\", \"out\": \"\"}.';
+  HELP_PROMPT = 'This is the top-left corner of a video game screen. If it contains a help, tip or mission instruction text box, ' +
+    'return the exact text as \"src\" and its natural ' + T + ' translation as \"out\" in JSON {\"src\":\"...\",\"out\":\"...\"}. Controller button icons ' +
+    'must be written as (X), (O), (△), (□), (L1), (R1), (L2), (R2), (L3), (R3), (OPTIONS), (TOUCHPAD), (UP), (DOWN), (LEFT), (RIGHT) ' +
+    'in both texts, placed where they belong grammatically in ' + T + '. Translate ONLY into ' + T + ', uncensored' + (LANG === 'tr' ? ', using correct TDK spelling' : '') + '. ' +
+    'Keep names and places as they are. If there is no such text box, return {\"src\":\"\",\"out\":\"\"}.';
+  CLEAN_OUT = new RegExp('^[' + CLEAN_BASE + (SCRIPT_RANGES[LANGS[LANG][1]] || '') + ']+$');
+}
+buildPrompts();
 
 // Oyun diyalogları (küfür, şiddet) çeviride engellenmesin.
 var SAFETY = ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT']
@@ -624,6 +681,14 @@ function looksEnglish(t) {
   if (words.length <= 2) return common >= 1 || /[!?.]$/.test(String(t).trim());
   return common / words.length >= 0.2;
 }
+// Kaynak dil artık otomatik algılanıyor: İngilizce olduğu bildirilmişse eski İngilizce denetimi, diğer dillerde genel harf oranı denetimi
+function looksReadable(t, srcLang) {
+  t = String(t).trim(); if (!t) return false;
+  var letters = t.replace(/[\s\d\u0000-\u002F\u003A-\u0040\u005B-\u0060\u007B-\u00BF\u2000-\u206F\u3000-\u303F\uFF00-\uFF0F]/g, '').length;
+  if (letters < 1 || letters / t.replace(/\s/g, '').length < 0.5) return false;
+  if (/^en/i.test(srcLang || '')) return looksEnglish(t);
+  return true;
+}
 function looksTurkish(t, en) {
   t = String(t).trim(); if (!t) return false;
   if (normEn(t) === normEn(en)) return false;                    // çevrilmemiş
@@ -638,7 +703,7 @@ var keylessReady = false, quotaUntil = 0;
 function canTranslate() { return !!CONFIG.geminiKey || keylessReady; }
 function geminiTarget(p) {
   if (CONFIG.geminiKey) return { host: 'generativelanguage.googleapis.com', path: p, agent: geminiAgent, headers: { 'x-goog-api-key': CONFIG.geminiKey } };
-  return { host: new URL(SHARED_URL).hostname, agent: proxyAgent,
+  return { host: new URLCtor(SHARED_URL).hostname, agent: proxyAgent,
     path: p.replace('/v1beta/models/', '/v1/gemini/').replace('?alt=sse', ''),
     headers: { 'x-device': SETTINGS.device || '', 'x-token': SETTINGS.deviceToken || '' } };
 }
@@ -654,6 +719,7 @@ function proxyStatus(status, text) {
 }
 async function setupKeyless() {
   if (CONFIG.geminiKey) return true;
+  if (!SHARED_URL) { keylessReady = false; return false; }
   var ok = await sharedRegister();
   if (ok) {
     var r = await sharedReq('GET', '/v1/stats');
@@ -701,8 +767,8 @@ async function readAndTranslate(jpg, model) {
   var j = JSON.parse(res.text);
   var text = j.candidates && j.candidates[0] && j.candidates[0].content.parts.map(function (p) { return p.text || ''; }).join('');
   var o = JSON.parse(text || '{}'); if (Array.isArray(o)) o = o[0] || {};   // model bazen [{...}] döndürüyor
-  var en = String(o.en || '').trim(), tr = String(o.tr || '').trim(), rejected = '';
-  if (en && !looksEnglish(en)) { rejected = 'anlamsız okuma: ' + en; en = ''; tr = ''; }
+  var en = String(o.src || o.en || '').trim(), tr = String(o.out || o.tr || '').trim(), rejected = '', sl = String(o.lang || '');
+  if (en && !looksReadable(en, sl)) { rejected = 'anlamsız okuma: ' + en; en = ''; tr = ''; }
   else if (en && !looksTurkish(tr, en)) { rejected = 'çeviri geçersiz: ' + tr; en = ''; tr = ''; }
   return { en: en, tr: tr, ms: Date.now() - t0, reused: !!res.reused, rejected: rejected };
 }
@@ -742,9 +808,11 @@ function geminiStream(body, thinking, onText) {
     req.end(data);
   });
 }
-var TR_DONE = /"tr"\s*:\s*"((?:[^"\\]|\\.)*)"/;
-var EN_DONE = /"en"\s*:\s*"((?:[^"\\]|\\.)*)"/;
+var TR_DONE = /"(?:out|tr)"\s*:\s*"((?:[^"\\]|\\.)*)"/;
+var EN_DONE = /"(?:src|en)"\s*:\s*"((?:[^"\\]|\\.)*)"/;
 var SPK_DONE = /"spk"\s*:\s*"((?:[^"\\]|\\.)*)"/;
+var LANG_DONE = /"lang"\s*:\s*"([A-Za-z-]{2,8})"/;
+function srcLangOf(txt) { var m = String(txt).match(LANG_DONE); return m ? m[1] : ''; }
 function spkOf(txt) { var m = String(txt).match(SPK_DONE); if (!m) return ''; try { return JSON.parse('"' + m[1] + '"').trim(); } catch (e) { return ''; } }
 // "JASON" → "Jason"; her satırın başına kendi konuşmacısı
 function nameCase(n) { return String(n).toLocaleLowerCase('en').replace(/(^|[\s-])(\S)/g, function (m, a, b) { return a + b.toLocaleUpperCase('en'); }); }   // İngilizce ad: LUCIA → Lucia
@@ -754,9 +822,7 @@ function withSpeaker(tr, spk) {
   if (names.length === lines.length) return lines.map(function (l, i) { return names[i] ? nameCase(names[i]) + ': ' + l : l; }).join('\n');
   return nameCase(names[0]) + ': ' + tr;
 }
-// Türkçe metinde sadece Latin alfabesi (Türkçe harfler dahil), rakam ve noktalama olmalı; bozuk karakter varsa gösterme.
-var CLEAN_TR = /^[\p{Script=Latin}\d\s.,!?'"“”‘’…\-–—:;()%&/*+#@]+$/u;
-function cleanTurkish(t) { return CLEAN_TR.test(String(t)); }
+function cleanOut(t) { return CLEAN_OUT.test(String(t)); }
 async function readAndTranslateFast(jpg, onEarly) {
   var model = MODEL, tm = thinkingMode[model] === undefined ? 'level' : thinkingMode[model];
   var prompt = PROMPT + (prevEn ? ' Previous subtitle line (context only, do not repeat it unless it is still shown): "' + prevEn + '"' : '');
@@ -768,21 +834,21 @@ async function readAndTranslateFast(jpg, onEarly) {
       var me = txt.match(EN_DONE);
       if (me) {
         enSeen = true; var en = ''; try { en = JSON.parse('"' + me[1] + '"').trim(); } catch (e) {}
-        var mem = en && looksEnglish(en) && memLookup(normEn(en));
+        var mem = en && looksReadable(en, srcLangOf(txt)) && memLookup(normEn(en));
         if (mem) { early = true; onEarly(mem, Date.now() - t0, 'hafıza', en, spkOf(txt)); return; }   // bilinen cümle: Türkçeyi bekleme
       }
     }
     var m = txt.match(TR_DONE);
     if (m && enSeen) { early = true; var tr = ''; try { tr = JSON.parse('"' + m[1] + '"').trim(); } catch (e) {}
       var me2 = txt.match(EN_DONE), en2 = ''; try { en2 = me2 ? JSON.parse('"' + me2[1] + '"').trim() : ''; } catch (e) {}
-      if (tr && cleanTurkish(tr) && (!en2 || looksEnglish(en2))) onEarly(tr, Date.now() - t0, 'yeni', en2, spkOf(txt)); else early = false; }
+      if (tr && cleanOut(tr) && (!en2 || looksReadable(en2, srcLangOf(txt)))) onEarly(tr, Date.now() - t0, 'yeni', en2, spkOf(txt)); else early = false; }
   });
   if (res.status === 400 && tm) { thinkingMode[model] = tm === 'level' ? 'budget' : null; return readAndTranslateFast(jpg, onEarly); }
   if (res.status !== 200) throw Object.assign(new Error('Gemini ' + res.status + ': ' + String(res.text).slice(0, 160)), { status: res.status });
   var o = {}; try { o = JSON.parse(res.text || '{}'); } catch (e) {} if (Array.isArray(o)) o = o[0] || {};   // model bazen [{...}] döndürüyor
-  var en = String(o.en || '').trim(), tr = String(o.tr || '').trim(), rejected = '';
-  if (en && !looksEnglish(en)) { rejected = 'anlamsız okuma: ' + en; en = ''; tr = ''; }
-  else if (en && (!looksTurkish(tr, en) || !cleanTurkish(tr))) { rejected = 'çeviri geçersiz: ' + tr; en = ''; tr = ''; }
+  var en = String(o.src || o.en || '').trim(), tr = String(o.out || o.tr || '').trim(), rejected = '', sl = String(o.lang || '');
+  if (en && !looksReadable(en, sl)) { rejected = 'anlamsız okuma: ' + en; en = ''; tr = ''; }
+  else if (en && (!looksTurkish(tr, en) || !cleanOut(tr))) { rejected = 'çeviri geçersiz: ' + tr; en = ''; tr = ''; }
   return { en: en, tr: tr, spk: String(o.spk || '').trim(), ms: Date.now() - t0, reused: !!res.reused, rejected: rejected };
 }
 // Aynı anda 2 istek: önce dönen Türkçe gösterilir (Wi-Fi takılması ve yavaş cevap etkisizleşir). Maliyet önemsiz.
@@ -866,12 +932,21 @@ function recentHit(sig) {
 }
 var cacheByEn = {};    // aynı İngilizce cümle → aynı çeviri (kalıcı: memory.json)
 
-// --- Kalıcı cümle hafızası ---
-// Her çevrilen cümle diske yazılır; uygulama yeniden açılınca yüklenir. İleride topluluk çeviri paketlerinin temeli.
+// --- Parmak izi hafızası: yazının şekli → İngilizce cümle (kalıcı: fp.json) ---
+// Aynı cümle tekrar görüldüğünde yapay zekâya sormadan, sadece şekline bakarak hafızadaki Türkçe gösterilir.
+var FP_MATCH = 0.88, FP_MATCH_MID = 0.96, fpStore = [], fpDirty = false;
+function packBits(bits) { var out = Buffer.alloc(Math.ceil(bits.length / 8)); for (var i = 0; i < bits.length; i++) if (bits[i]) out[i >> 3] |= 1 << (i & 7); return out.toString('base64'); }
+function unpackBits(b64, n) { var buf = Buffer.from(b64, 'base64'), bits = new Uint8Array(n); for (var i = 0; i < n; i++) bits[i] = (buf[i >> 3] >> (i & 7)) & 1; return bits; }
+// --- Kalıcı cümle hafızası (hedef dil başına ayrı dosya: Türkçe memory.json, diğerleri memory.<dil>.json) ---
 var MEMORY_FILE = null;
-function normEn(t) { return String(t).toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
-(function loadMemory() {
-  var candidates = [path.join(__dirname, 'memory.json'), '/media/developer/temp/translateos-memory.json', '/tmp/translateos-memory.json'];
+function normEn(t) {   // harf/rakam dışı her şey boşluk (ASCII için eski davranışla aynı; diğer alfabeler korunur)
+  return String(t).toLowerCase().replace(/[\u0000-\u0026\u0028-\u002F\u003A-\u0040\u005B-\u0060\u007B-\u00BF\u2000-\u206F\u3000-\u303F\uFF00-\uFF0F]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+var FP_FILE = null;
+function loadLangStores(lang) {
+  var sfx = lang === 'tr' ? '' : '.' + lang;
+  var candidates = [path.join(__dirname, 'memory' + sfx + '.json'), '/media/developer/temp/translateos-memory' + sfx + '.json', '/tmp/translateos-memory' + sfx + '.json'];
+  cacheByEn = {}; MEMORY_FILE = null; fpStore = []; fpDirty = false; memoryDirty = false;
   for (var i = 0; i < candidates.length; i++) {
     try {
       if (fs.existsSync(candidates[i])) { var m = JSON.parse(fs.readFileSync(candidates[i], 'utf8')); Object.keys(m).forEach(function (k) { cacheByEn[k] = m[k]; }); }
@@ -879,19 +954,25 @@ function normEn(t) { return String(t).toLowerCase().replace(/[^a-z0-9' ]+/g, ' '
       MEMORY_FILE = candidates[i]; break;
     } catch (e) {}
   }
-})();
-// --- Parmak izi hafızası: yazının şekli → İngilizce cümle (kalıcı: fp.json) ---
-// Aynı cümle tekrar görüldüğünde yapay zekâya sormadan, sadece şekline bakarak hafızadaki Türkçe gösterilir.
-var FP_FILE = MEMORY_FILE ? MEMORY_FILE.replace(/memory\.json$|translateos-memory\.json$/, function (m) { return m.indexOf('translateos') === 0 ? 'translateos-fp.json' : 'fp.json'; }) : null;
-var FP_MATCH = 0.88, FP_MATCH_MID = 0.96, fpStore = [], fpDirty = false;
-function packBits(bits) { var out = Buffer.alloc(Math.ceil(bits.length / 8)); for (var i = 0; i < bits.length; i++) if (bits[i]) out[i >> 3] |= 1 << (i & 7); return out.toString('base64'); }
-function unpackBits(b64, n) { var buf = Buffer.from(b64, 'base64'), bits = new Uint8Array(n); for (var i = 0; i < n; i++) bits[i] = (buf[i >> 3] >> (i & 7)) & 1; return bits; }
-try { if (FP_FILE && fs.existsSync(FP_FILE)) fpStore = JSON.parse(fs.readFileSync(FP_FILE, 'utf8')).map(function (e) { return { w: e.w, h: e.h, bits: unpackBits(e.b, 1920), en: e.en }; }); } catch (e) {}
+  FP_FILE = MEMORY_FILE ? MEMORY_FILE.replace(/(translateos-)?memory(\.[A-Za-z-]+)?\.json$/, function (m, p, l) { return (p || '') + 'fp' + (l || '') + '.json'; }) : null;
+  try { if (FP_FILE && fs.existsSync(FP_FILE)) fpStore = JSON.parse(fs.readFileSync(FP_FILE, 'utf8')).map(function (e) { return { w: e.w, h: e.h, bits: unpackBits(e.b, 1920), en: e.en }; }); } catch (e) {}
+}
+// Hedef dil değişince: bekleyen kayıtlar yazılır, yeni dilin hafızası yüklenir, ekrandaki sonuç ve önbellekler temizlenir.
+function applyLanguage(code) {
+  try { if (memoryDirty && MEMORY_FILE) fs.writeFileSync(MEMORY_FILE, JSON.stringify(cacheByEn)); } catch (e) {}
+  try { if (fpDirty && FP_FILE) fs.writeFileSync(FP_FILE, JSON.stringify(fpStore.map(function (e) { return { w: e.w, h: e.h, b: packBits(e.bits), en: e.en }; }))); } catch (e) {}
+  LANG = code; SETTINGS.lang = code; saveSettings();
+  buildPrompts(); loadLangStores(code);
+  prevEn = ''; sigCache = []; recent = [];
+  log('target language: ' + code + ' (' + LANGS[code][0] + ')');
+  emit({ clear: true, status: 'lang', lang: code });
+}
+loadLangStores(LANG);
 function fpLookup(fp, need) {
   if (!fp) return null;
   var best = null, bestV = 0, bestShared = false;
   // Önce bu TV'nin kendi şekilleri, sonra herkesin ortak şekilleri (aynı oyun, aynı 960x540 kare: şekil TV'den TV'ye aynı)
-  [fpStore, sharedFps].forEach(function (store, si) {
+  (LANG === 'tr' ? [fpStore, sharedFps] : [fpStore]).forEach(function (store, si) {
     for (var i = 0; i < store.length; i++) {
       var e = store[i], tol = need > FP_MATCH ? 2 : 5; if (Math.abs(e.w - fp.w) > tol || Math.abs(e.h - fp.h) > tol) continue;
       var v = fpSim(fp, e); if (v > bestV) { bestV = v; best = e; bestShared = si === 1; }
@@ -926,6 +1007,7 @@ var TR_SWEAR = /(^|[\s"'.,!?…:;(-])(sik|amk\b|amına|amın\b|ananı|anasını|
 var EN_SWEAR = /\b(fuck|shit|bitch|ass\b|asses|asshole|dick|damn|hell\b|cunt|prick|bastard|pussy|cock|motherf|piss|crap|screw|whore|slut|jesus|christ|goddamn|bullshit|freakin|frickin|get (out|lost)|beat it|scram|bugger|bloody|twat|wanker|jerk|penis|nuts|balls|b\b|ho\b|hoe|son of a)/i;
 function trLower(t) { return String(t || '').replace(/I/g, 'ı').replace(/İ/g, 'i').toLowerCase(); }
 function badPair(en, tr) {
+  if (LANG !== 'tr') return false;   // bu denetimler Türkçeye özel (küfür/harf)
   if (/[ğşıİĞŞ]/.test(String(en))) return true;
   return TR_SWEAR.test(trLower(tr)) && !EN_SWEAR.test(String(en));
 }
@@ -940,13 +1022,13 @@ function remember(en, tr) {
   if (!sharedByEn[k]) sharedAdd(en, tr);
 }
 // Önce bu TV'nin kendi hafızası (tutarlılık), sonra herkesin ortak hafızası
-function memLookup(k) { return (k && (cacheByEn[k] || sharedByEn[k])) || null; }
+function memLookup(k) { return (k && (cacheByEn[k] || (LANG === 'tr' ? sharedByEn[k] : null))) || null; }
 
 // --- Ortak hafıza (TranslateOS sunucusu) ---
 // TV açılışta ortak hafızayı bir kez indirir, sonra yarım saatte bir sadece yenileri alır; bilinen cümleler
 // yine TV'nin içinden anında bulunur. Yeni çeviriler 30 sn'de bir toplu gönderilir. Sunucuya resim gitmez,
 // sadece İngilizce cümle ve Türkçesi. Kapatmak için settings.json: { "share": false }
-var SHARED_URL = CONFIG.sharedServer || 'https://translateos.translate-os.workers.dev';
+var SHARED_URL = CONFIG.sharedServer || '';   // ortak çeviri hafızası/anahtarsız mod: yalnızca config.local.json'da sharedServer verilirse açılır
 var sharedByEn = {}, sharedSince = 0, sharedQueue = [], sharedBusy = false, sharedLastSync = 0;
 var sharedFps = [], sharedFpKeys = {}, sharedFpRaw = [];
 var sharedSeeded = false;
@@ -975,10 +1057,11 @@ var SHARED_FILE = path.join(__dirname, 'shared.json');
 var sharedAgent = new https.Agent({ keepAlive: true, maxSockets: 2 });
 try { var sj = JSON.parse(fs.readFileSync(SHARED_FILE, 'utf8')); sharedByEn = sj.lines || {}; sharedSince = sj.since || 0; addSharedFps(sj.fps); } catch (e) {}
 setTimeout(function () { var a = cleanMemory(cacheByEn), b = cleanMemory(sharedByEn); if (a) memoryDirty = true; if (a || b) log('hafıza temizlendi: ' + a + ' kendi, ' + b + ' ortak hatalı kayıt atıldı'); }, 1000);
-function sharedOn() { return SETTINGS.share !== false && !!SHARED_URL; }
+function sharedOn() { return SETTINGS.share !== false && !!SHARED_URL && LANG === 'tr'; }   // ortak hafıza yalnızca Türkçe paketi için
 function sharedReq(method, p, body) {
+  if (!SHARED_URL) return Promise.resolve({ status: 0 });
   return new Promise(function (resolve) {
-    var u = new URL(SHARED_URL + p), data = body ? Buffer.from(JSON.stringify(body)) : null;
+    var u = new URLCtor(SHARED_URL + p), data = body ? Buffer.from(JSON.stringify(body)) : null;
     var req = https.request({ hostname: u.hostname, path: u.pathname + u.search, method: method, agent: sharedAgent,
       headers: Object.assign({ 'Accept-Encoding': 'gzip', 'User-Agent': 'TranslateOS-TV' }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) },
       function (res) {
@@ -1075,6 +1158,7 @@ var shade = null, rebase = false, peekAckAt = 0;   // ekrandaki Türkçe kutunun
 // Yakalama: iki istek üst üste (TV her biri için ~340 ms harcıyor); en son kare işlenir.
 var latest = null, frameSignal = null, capFails = 0;
 function waitFrame() { return new Promise(function (r) { frameSignal = r; }); }
+var lastTrError = '';
 var workersAlive = 0, trFails = 0;   // trFails: art arda başarısız çeviri (3'te TV'de uyarı çıkar)
 async function captureWorker(delay) {
   workersAlive++;
@@ -1098,7 +1182,7 @@ async function captureWorker(delay) {
 
 async function loop() {
   if (running) return; running = true;
-  if (!CONFIG.geminiKey && !(await setupKeyless().catch(function () { return false; }))) { log('Gemini anahtarı yok ve anahtarsız mod kullanılamıyor'); emit({ status: 'nokey' }); }
+  if (!CONFIG.geminiKey && !(await setupKeyless().catch(function () { return false; }))) { log('No Gemini key: opening setup screen'); emit({ status: 'nokey' }); }
   else if (!CONFIG.geminiKey) emit({ status: 'keyless' });
   await initDecoder();
   if (CONFIG.bench && CONFIG.bench.length) { try { await bench(); } catch (e) { log('kıyas hatası: ' + e.message); } }
@@ -1117,7 +1201,7 @@ async function loop() {
   var lastSentSig = null, lastReqSig = null, shownSig = null, shown = '', emptyFrames = 0, backoffUntil = 0;
   var boxOpen = false, pendingSince = 0, boxBbox = null, peekSince = 0, minUntil = 0;
   // Okuma süresi: Türkçe, İngilizce erken kalksa bile en az bu kadar ekranda kalır (yeni cümle gelirse onun yerine geçer).
-  function readTime(tr) { return Math.max(2500, Math.min(7000, 1800 + String(tr).length * 55)); }
+  function readTime(tr) { tr = String(tr); var wide = (tr.match(/[\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g) || []).length; return Math.max(2500, Math.min(7000, 1800 + (tr.length + wide * 2) * 55)); }
   function union(a, b) { if (!a) return b; if (!b) return a; return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }; }
   function openBox(msg) { if (!boxOpen) peekSawEmpty = false; boxOpen = true; if (msg.bbox) boxBbox = union(boxBbox, msg.bbox), msg.bbox = boxBbox; msg.placement = placement; emit(msg); }
   function closeBox() { peekSince = 0; if (boxOpen) { event({ tur: 'kapandı', tr: shown }); if (lines.length) prevLine = { tr: lines[lines.length - 1].tr, en: lines[lines.length - 1].en, at: Date.now() }; boxOpen = false; peekSawEmpty = false; shown = ''; lines = []; shownSig = null; pendingSince = 0; boxBbox = null; emit({ clear: true }); } }
@@ -1379,8 +1463,9 @@ async function loop() {
                 recent.push({ sig: sig, out: out, at: Date.now() });
                 show(seq, sig, out, Date.now() - tc, bbox);
               }).catch(function (e) {
-                stats.errors++; log('çeviri hatası: ' + e.message);
-                trFails++; if (trFails === 3) { lunaCall('luna://com.palm.connectionmanager/getStatus', {}).then(function (net) { emit({ status: 'trFail', online: !!(net && net.isInternetConnectionAvailable) }); }); }
+                stats.errors++; log('translation error: ' + e.message + (e.status ? ' [HTTP ' + e.status + ']' : '') + (e.code ? ' [' + e.code + ']' : ''));
+                lastTrError = String(e.message || e).slice(0, 140) + (e.status ? ' [HTTP ' + e.status + ']' : '') + (e.code ? ' [' + e.code + ']' : '');
+                trFails++; if (trFails === 3) { lunaCall('luna://com.palm.connectionmanager/getStatus', {}).then(function (net) { emit({ status: 'trFail', online: !!(net && net.isInternetConnectionAvailable), err: lastTrError }); }); }
                 if (e.status === 429) backoffUntil = Date.now() + 15000;
                 if (seq === reqSeq) lastSentSig = null;  // tekrar denensin
               }).then(function () { inFlight--; });
@@ -1396,30 +1481,49 @@ async function loop() {
   }
 }
 
-// --- Kurulum sayfası: telefon QR kodu okutup bu sayfadan Gemini anahtarını girer ---
-
 // Eski bir deneme ayarı ve dosyaları kaldıysa silinir.
 if (SETTINGS.dub) { delete SETTINGS.dub; saveSettings(); }
 try { fs.rmSync(path.join(__dirname, 'dub-cache'), { recursive: true, force: true }); } catch (e) {}
 
+// --- Kurulum sayfası: telefon QR kodu okutup bu sayfadan Gemini anahtarını girer (dil: telefonun tarayıcı dili) ---
+var PHONE_I18N = {
+  en: { title: 'setup', s1: 'Sign in with your Google account at', s2: 'Create a free key with <b>Create API key</b> and copy it.', s3: 'Paste it below and save.', ph: 'Gemini API key', btn: 'Save to TV', note: 'The key is only stored on this TV.',
+    badCode: 'Invalid code. Scan the QR code on the TV again.', short: 'The key looks too short.', saved: 'Key saved. You can go back to the TV, translation has started.', failed: 'The key did not work (error {0}). Make sure you copied it correctly.', net: 'The TV could not reach the internet.' },
+  tr: { title: 'kurulum', s1: 'Şu adreste Google hesabınla giriş yap:', s2: '<b>Create API key</b> ile ücretsiz anahtar oluştur ve kopyala.', s3: 'Aşağıya yapıştır ve kaydet.', ph: 'Gemini API anahtarı', btn: 'TV\'ye kaydet', note: 'Anahtar sadece bu TV\'de saklanır.',
+    badCode: 'Kod geçersiz. TV ekranındaki QR kodu tekrar okut.', short: 'Anahtar çok kısa görünüyor.', saved: 'Anahtar kaydedildi. TV\'ye dönebilirsin, çeviri başladı.', failed: 'Anahtar çalışmadı (hata {0}). Doğru kopyaladığından emin ol.', net: 'TV internete bağlanamadı.' },
+  es: { title: 'configuración', s1: 'Inicia sesión con tu cuenta de Google en', s2: 'Crea una clave gratuita con <b>Create API key</b> y cópiala.', s3: 'Pégala abajo y guarda.', ph: 'Clave de API de Gemini', btn: 'Guardar en la TV', note: 'La clave solo se guarda en esta TV.',
+    badCode: 'Código no válido. Escanea de nuevo el código QR de la TV.', short: 'La clave parece demasiado corta.', saved: 'Clave guardada. Puedes volver a la TV, la traducción ha empezado.', failed: 'La clave no funcionó (error {0}). Comprueba que la copiaste bien.', net: 'La TV no pudo conectarse a internet.' },
+  de: { title: 'Einrichtung', s1: 'Melde dich mit deinem Google-Konto an unter', s2: 'Erstelle mit <b>Create API key</b> einen kostenlosen Schlüssel und kopiere ihn.', s3: 'Füge ihn unten ein und speichere.', ph: 'Gemini-API-Schlüssel', btn: 'Auf dem TV speichern', note: 'Der Schlüssel wird nur auf diesem TV gespeichert.',
+    badCode: 'Ungültiger Code. Scanne den QR-Code auf dem TV erneut.', short: 'Der Schlüssel wirkt zu kurz.', saved: 'Schlüssel gespeichert. Du kannst zum TV zurückkehren, die Übersetzung läuft.', failed: 'Der Schlüssel hat nicht funktioniert (Fehler {0}). Prüfe, ob du ihn richtig kopiert hast.', net: 'Der TV hat keine Internetverbindung.' },
+  fr: { title: 'configuration', s1: 'Connecte-toi avec ton compte Google sur', s2: 'Crée une clé gratuite avec <b>Create API key</b> et copie-la.', s3: 'Colle-la ci-dessous et enregistre.', ph: 'Clé API Gemini', btn: 'Enregistrer sur la TV', note: 'La clé est stockée uniquement sur cette TV.',
+    badCode: 'Code invalide. Scanne à nouveau le QR code sur la TV.', short: 'La clé semble trop courte.', saved: 'Clé enregistrée. Tu peux retourner à la TV, la traduction a commencé.', failed: 'La clé n\'a pas fonctionné (erreur {0}). Vérifie que tu l\'as bien copiée.', net: 'La TV n\'a pas pu se connecter à internet.' },
+  pt: { title: 'configuração', s1: 'Entre com a sua conta Google em', s2: 'Crie uma chave gratuita com <b>Create API key</b> e copie-a.', s3: 'Cole abaixo e salve.', ph: 'Chave de API do Gemini', btn: 'Salvar na TV', note: 'A chave fica guardada apenas nesta TV.',
+    badCode: 'Código inválido. Leia novamente o QR code na TV.', short: 'A chave parece curta demais.', saved: 'Chave salva. Pode voltar à TV, a tradução começou.', failed: 'A chave não funcionou (erro {0}). Confira se copiou corretamente.', net: 'A TV não conseguiu acessar a internet.' },
+  ru: { title: 'настройка', s1: 'Войдите в аккаунт Google на странице', s2: 'Создайте бесплатный ключ кнопкой <b>Create API key</b> и скопируйте его.', s3: 'Вставьте его ниже и сохраните.', ph: 'Ключ API Gemini', btn: 'Сохранить на ТВ', note: 'Ключ хранится только на этом ТВ.',
+    badCode: 'Неверный код. Отсканируйте QR-код на ТВ ещё раз.', short: 'Ключ слишком короткий.', saved: 'Ключ сохранён. Вернитесь к ТВ, перевод начался.', failed: 'Ключ не сработал (ошибка {0}). Проверьте, что скопировали его правильно.', net: 'ТВ не смог подключиться к интернету.' }
+};
+function phoneStrings(req) {
+  var al = String((req && req.headers && req.headers['accept-language']) || '').toLowerCase().split(',');
+  for (var i = 0; i < al.length; i++) { var c = al[i].trim().slice(0, 2); if (PHONE_I18N[c]) return Object.assign({ code: c }, PHONE_I18N[c]); }
+  return Object.assign({ code: 'en' }, PHONE_I18N.en);
+}
 var SETUP_PORT = 8891, setupCode = String(Math.floor(100000 + Math.random() * 900000)), setupServer = null;
-var SETUP_HEAD = function () { return '<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-  '<title>TranslateOS kurulum</title><style>body{font-family:-apple-system,sans-serif;background:#0b1220;color:#e9f2fb;margin:0;padding:24px;max-width:520px}' +
-  'h1{font-size:26px;display:flex;align-items:center;gap:12px}h1 img{width:52px;height:52px}h1 b{color:#5ec8ff}p,li{color:#a9bccf;line-height:1.5}input{width:100%;box-sizing:border-box;font-size:17px;padding:14px;border-radius:10px;border:1px solid #2b3d55;background:#111a2b;color:#fff}' +
+var SETUP_HEAD = function (L) { return '<!doctype html><html lang="' + L.code + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+  '<title>TranslateOS ' + L.title + '</title><style>body{font-family:-apple-system,sans-serif;background:#0b1220;color:#e9f2fb;margin:0;padding:24px;max-width:520px}' +
+  'h1{font-size:26px;display:flex;align-items:center}h1 img{width:52px;height:52px;margin-right:12px}h1 b{color:#5ec8ff}p,li{color:#a9bccf;line-height:1.5}input{width:100%;box-sizing:border-box;font-size:17px;padding:14px;border-radius:10px;border:1px solid #2b3d55;background:#111a2b;color:#fff}' +
   'button{margin-top:14px;width:100%;font-size:18px;padding:14px;border:0;border-radius:10px;background:#5ec8ff;color:#06121f;font-weight:700}' +
   '.ok{background:#12351f;color:#7ef0a8;padding:12px;border-radius:10px}.err{background:#3a1515;color:#ff9a9a;padding:12px;border-radius:10px}a{color:#5ec8ff}</style></head><body>' +
-  '<h1><img src="/logo.png" alt=""><span>Translate<b>OS</b> kurulum</span></h1>'; };
-var SETUP_HTML_BASE = function (inner) { return SETUP_HEAD() + inner + '</body></html>'; };
-var SETUP_HTML = function (msg) { return SETUP_HEAD() + (msg || '') +
-  '<ol><li><a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a> adresinde Google hesabınla giriş yap.</li>' +
-  '<li><b>Create API key</b> ile ücretsiz anahtar oluştur ve kopyala.</li><li>Aşağıya yapıştır ve kaydet.</li></ol>' +
-  '<form method="POST" action="/key"><input type="hidden" name="code" value="' + setupCode + '"><input name="key" placeholder="Gemini API anahtarı" autocomplete="off" autocapitalize="off" spellcheck="false" required>' +
-  '<button>TV\'ye kaydet</button></form><p style="font-size:13px">Anahtar sadece bu TV\'de saklanır.</p>' +
+  '<h1><img src="/logo.png" alt=""><span>Translate<b>OS</b> ' + L.title + '</span></h1>'; };
+var SETUP_HTML = function (L, msg) { return SETUP_HEAD(L) + (msg || '') +
+  '<ol><li>' + L.s1 + ' <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></li>' +
+  '<li>' + L.s2 + '</li><li>' + L.s3 + '</li></ol>' +
+  '<form method="POST" action="/key"><input type="hidden" name="code" value="' + setupCode + '"><input name="key" placeholder="' + L.ph + '" autocomplete="off" autocapitalize="off" spellcheck="false" required>' +
+  '<button>' + L.btn + '</button></form><p style="font-size:13px">' + L.note + '</p>' +
   '</body></html>'; };
 function startSetupServer() {
   if (setupServer) return;
   setupServer = require('http').createServer(function (req, res) {
-    var url = require('url').parse(req.url, true);
+    var url = require('url').parse(req.url, true), L = phoneStrings(req);
     function send(code, html) { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(html); }
     if (req.method === 'GET' && url.pathname === '/logo.png') {
       // Servis TV'de kendi korumalı alanında çalışır; logo servisin kendi klasöründe durur
@@ -1429,33 +1533,33 @@ function startSetupServer() {
       });
     }
     if (req.method === 'GET' && url.pathname === '/') {
-      if (url.query.c !== setupCode) return send(403, SETUP_HTML('<p class="err">Kod geçersiz. TV ekranındaki QR kodu tekrar okut.</p>'));
-      return send(200, SETUP_HTML(''));
+      if (url.query.c !== setupCode) return send(403, SETUP_HTML(L, '<p class="err">' + L.badCode + '</p>'));
+      return send(200, SETUP_HTML(L, ''));
     }
     if (req.method === 'POST' && url.pathname === '/key') {
       var body = '';
       req.on('data', function (c) { body += c; if (body.length > 4000) req.destroy(); });
       req.on('end', function () {
         var q = require('querystring').parse(body), key = String(q.key || '').trim();
-        if (q.code !== setupCode) return send(403, SETUP_HTML('<p class="err">Kod geçersiz.</p>'));
-        if (key.length < 20) return send(400, SETUP_HTML('<p class="err">Anahtar çok kısa görünüyor.</p>'));
+        if (q.code !== setupCode) return send(403, SETUP_HTML(L, '<p class="err">' + L.badCode + '</p>'));
+        if (key.length < 20) return send(400, SETUP_HTML(L, '<p class="err">' + L.short + '</p>'));
         // Anahtarı denemeden kaydetme: küçük bir istek at
         var t = https.request({ host: 'generativelanguage.googleapis.com', path: '/v1beta/models/' + MODEL, method: 'GET', headers: { 'x-goog-api-key': key } }, function (r) {
           r.resume();
           if (r.statusCode === 200) {
             SETTINGS.geminiKey = key; CONFIG.geminiKey = key; saveSettings();
-            log('Gemini anahtarı telefondan kaydedildi'); emit({ status: 'keySaved' });
-            send(200, SETUP_HTML('<p class="ok">Anahtar kaydedildi. TV\'ye dönebilirsin, çeviri başladı.</p>'));
-          } else send(400, SETUP_HTML('<p class="err">Anahtar çalışmadı (hata ' + r.statusCode + '). Doğru kopyaladığından emin ol.</p>'));
+            log('Gemini key saved from phone'); emit({ status: 'keySaved' });
+            send(200, SETUP_HTML(L, '<p class="ok">' + L.saved + '</p>'));
+          } else send(400, SETUP_HTML(L, '<p class="err">' + L.failed.replace('{0}', r.statusCode) + '</p>'));
         });
-        t.on('error', function () { send(500, SETUP_HTML('<p class="err">TV internete bağlanamadı.</p>')); });
+        t.on('error', function () { send(500, SETUP_HTML(L, '<p class="err">' + L.net + '</p>')); });
         t.end();
       });
       return;
     }
-    send(404, 'yok');
+    send(404, 'not found');
   });
-  setupServer.on('error', function (e) { log('kurulum sunucusu açılamadı: ' + e.message); setupServer = null; });
+  setupServer.on('error', function (e) { log('setup server could not start: ' + e.message); setupServer = null; });
   setupServer.listen(SETUP_PORT, '0.0.0.0');
 }
 service.register('setupInfo', function (m) {
@@ -1507,7 +1611,7 @@ service.register('start', function (message) {
   log('hafıza: ' + Object.keys(cacheByEn).length + ' cümle, ' + fpStore.length + ' parmak izi (' + (MEMORY_FILE || 'yazılamıyor') + ')');
   log('start çağrıldı (abone: ' + subscribers.length + ', anahtar: ' + (CONFIG.geminiKey ? 'var' : 'YOK') + ', node ' + process.version + ')');
   if (!keepAlive) service.activityManager.create('translateos-keepalive', function (a) { keepAlive = a; });
-  message.respond({ returnValue: true, status: 'started', model: MODEL, hasKey: !!CONFIG.geminiKey, keyless: !CONFIG.geminiKey });
+  message.respond({ returnValue: true, status: 'started', model: MODEL, hasKey: !!CONFIG.geminiKey, keyless: !CONFIG.geminiKey && !!SHARED_URL, lang: LANG });
   loop().catch(function (e) { log('döngü durdu: ' + e.message); running = false; });
 }, function (message) {
   // abonelik iptal: kimse dinlemiyorsa durdur
@@ -1519,6 +1623,11 @@ service.register('start', function (message) {
   }
 });
 service.register('stop', function (m) { running = false; m.respond({ returnValue: true }); });
+service.register('setLanguage', function (m) {
+  var c = m.payload && m.payload.lang;
+  if (LANGS[c] && c !== LANG) applyLanguage(c);
+  m.respond({ returnValue: true, lang: LANG });
+});
 service.register('setPlacement', function (m) {
   var p = m.payload && m.payload.placement;
   if (PLACEMENTS.indexOf(p) >= 0) { placement = p; SETTINGS.placement = p; saveSettings(); log('yerleşim: ' + p); }
@@ -1531,7 +1640,7 @@ service.register('boxRect', function (m) {
   if (p.peek) peekAckAt = Date.now();
   m.respond({ returnValue: true });
 });
-service.register('stats', function (m) { m.respond(Object.assign({ returnValue: true, watchdog: watchdogLast, watchdogOn: watchdogOn, screenSaverGuard: ssGuard, model: MODEL, stage: loopStage, running: running, memory: Object.keys(cacheByEn).length, shared: Object.keys(sharedByEn).length, mode: CONFIG.geminiKey ? 'own' : (keylessReady ? 'keyless' : 'none'), placement: placement, devmodeHours: devmodeHours }, stats)); });
+service.register('stats', function (m) { m.respond(Object.assign({ returnValue: true, lang: LANG, node: process.version, arch: process.arch, watchdog: watchdogLast, watchdogOn: watchdogOn, screenSaverGuard: ssGuard, model: MODEL, stage: loopStage, running: running, memory: Object.keys(cacheByEn).length, shared: Object.keys(sharedByEn).length, mode: CONFIG.geminiKey ? 'own' : (keylessReady ? 'keyless' : 'none'), placement: placement, devmodeHours: devmodeHours }, stats)); });
 // --- HDMI girişi: cihaz bağlı olan girişi kendiliğinden seç ---
 // Öncelik: kullanıcının son seçtiği giriş (bağlıysa) > oyun konsolu adı taşıyan bağlı giriş > ilk bağlı giriş > HDMI 1
 var CONSOLE_RE = /ps5|ps4|playstation|xbox|switch|nintendo|steam|pc|oyun|game/i;

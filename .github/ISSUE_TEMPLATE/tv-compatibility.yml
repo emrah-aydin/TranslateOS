@@ -1,0 +1,45 @@
+name: TV compatibility report / TV uyumluluk bildirimi
+description: Report the TV model you tried TranslateOS on and the result
+title: "[Compatibility] Model: "
+labels: ["compatibility"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: TV model
+      description: Settings › General › About this TV (e.g. 55QNED7EB3C)
+    validations:
+      required: true
+  - type: input
+    id: webos
+    attributes:
+      label: webOS version
+      description: Shown on the same screen (e.g. webOS 26 / 11.2.0)
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works, translated subtitles appear
+        - Installed but it says "This TV does not provide screen captures"
+        - Could not install
+        - Another problem
+    validations:
+      required: true
+  - type: input
+    id: languages
+    attributes:
+      label: Target language (and subtitle language if known)
+      description: e.g. Spanish (English subtitles)
+  - type: input
+    id: game
+    attributes:
+      label: Game and device you tried
+      description: e.g. GTA V, PS5
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Delay, error messages (log lines from /tmp/translateos.log help), anything else

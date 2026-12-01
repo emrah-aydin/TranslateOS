@@ -1,6 +1,6 @@
 {
   "id": "com.translateos.app",
-  "version": "0.3.23",
+  "version": "0.5.0",
   "vendor": "TranslateOS",
   "type": "web",
   "main": "index.html",

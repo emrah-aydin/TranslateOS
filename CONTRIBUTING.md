@@ -1,27 +1,31 @@
-# TranslateOS'a katkıda bulunma
+# Contributing to tos-subs
 
-TranslateOS'u geliştirmek istediğin için teşekkürler!
+🇬🇧 English · 🇹🇷 [Türkçe](CONTRIBUTING.tr.md)
 
-## Nasıl katkı verebilirsin?
+Thanks for helping improve tos-subs!
 
-- **TV testi:** TranslateOS'u kendi LG TV'nde dene. Model ve webOS sürümüyle birlikte sonucu bir issue'da paylaş.
-- **Oyun testi:** Altyazılı bir PS5 oyununda dene. Neyin iyi, neyin kötü çalıştığını yaz.
-- **Çeviri kalitesi:** Yanlış veya garip çevirileri ekran görüntüsüyle bildir.
-- **Kod:** Hata düzeltmeleri, hız iyileştirmeleri ve yeni özellikler.
+## Ways to contribute
 
-## Kod katkısı
+- **TV testing:** try tos-subs on your own LG TV and share the result, with your model and webOS version, in an issue.
+- **Game testing:** try it with a subtitled game and tell us what works and what doesn't.
+- **Translation quality:** report wrong or odd translations with a screenshot and the target language.
+- **Interface translations:** add or improve a language in `app/i18n.js` (copy a block, translate the values; missing keys fall back to English). The phone setup page strings live in `PHONE_I18N` in `service/index.js`.
+- **Code:** bug fixes, speed improvements, new features.
 
-1. Repoyu fork'la ve yeni bir dal aç: `git checkout -b ozellik/kisa-aciklama`
-2. Değişikliğini yap. Mümkünse TV'de dene.
-3. Commit mesajında ne yaptığını ve nedenini kısaca yaz.
-4. Pull request aç; ne değiştiğini ve nasıl test ettiğini anlat.
+## Code contributions
 
-## Kurallar
+1. Fork the repo and create a branch: `git checkout -b feature/short-description`
+2. Make your change. Test it on a TV if you can.
+3. Describe what you did and why in the commit message.
+4. Open a pull request explaining what changed and how you tested it.
 
-- **Gizli bilgi gönderme.** API anahtarı, TV eşleşme anahtarı, IP adresi ve kişisel bilgi commit'e girmez. `local/`, `service/config.local.json` ve `tv-app/debug-config.js` git dışındadır; öyle kalsın.
-- **Yorum ve metinler Türkçe olsun.** Kod yorumları ve arayüz metinleri Türkçedir.
-- **Stabilite önce gelir.** Oyun görüntüsünün kararmasına ya da donmasına yol açabilecek değişiklikleri TV'de mutlaka dene.
+## Rules
 
-## Lisans
+- **Never commit secrets.** API keys, TV pairing keys, IP addresses and personal data must not be committed. `local/`, `service/config.local.json` and `tv-app/debug-config.js` are git-ignored; keep it that way.
+- **Language.** New code comments and UI strings should be in English (UI strings go through `app/i18n.js`). Older comments may still be Turkish.
+- **Keep the service Node 8.12 compatible** (no `??`, `?.`, `\p{…}`, optional `catch` binding, object spread…). `tools/build-release.sh` and a quick `acorn` parse with `ecmaVersion: 2017` catch most issues.
+- **Stability first.** Test any change that could blank or freeze the game picture on a real TV.
 
-Gönderdiğin her katkı, projenin lisansı olan [AGPL-3.0](LICENSE) altında yayınlanır.
+## License
+
+Every contribution is released under the project's license, [AGPL-3.0](LICENSE).

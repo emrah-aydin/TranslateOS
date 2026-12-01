@@ -61,7 +61,6 @@ a{color:#5ec8ff}.empty{padding:24px;color:#8fa3b8}</style></head><body><main>
 <h1>Translate<b>OS</b> · TV uyumluluk listesi</h1>
 <p>Bu liste, TranslateOS'u kuran TV'lerin ilk açılışta gönderdiği anonim sonuçlardan kendiliğinden oluşur (model, webOS sürümü, ekran okuma). İsim, IP ya da görüntü toplanmaz.</p>
 <div class="card">${rows.length ? `<table><thead><tr><th>Model</th><th>webOS</th><th>Durum</th><th>TV sayısı</th><th>Ekran okuma</th><th>Çeviri</th></tr></thead><tbody>${tr}</tbody></table>` : '<div class="empty">Henüz rapor yok.</div>'}</div>
-<p style="margin-top:16px">Kendi TV'ni bildirmek için: <a href="https://github.com/emrah-aydin/TranslateOS/issues/new?template=tv-uyumluluk.yml">GitHub'da bildirim formu</a> · <a href="https://github.com/emrah-aydin/TranslateOS">TranslateOS</a></p>
 </main></body></html>`;
 }
 // Ortak şekil hafızası: onaylı cümlelerin yazı şekilleri → [k, w, h, b]. TV aynı altyazıyı Gemini'ye sormadan tanır.

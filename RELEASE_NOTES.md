@@ -1,21 +1,23 @@
-## TranslateOS v0.4.0
+## tos-subs v0.5.0 — any language, any language
 
-**Dosya:** `com.translateos.app_0.4.0_all.ipk` (anahtarsız, kişisel dosyasız paket)
+**File:** `com.translateos.app_0.5.0_all.ipk` (keyless package, no personal files)
 
 ```bash
-ares-install --device tv com.translateos.app_0.4.0_all.ipk
+ares-install --device tv com.translateos.app_0.5.0_all.ipk
 ares-launch  --device tv com.translateos.app
 ```
 
-### Yenilikler
-- Adım adım **kurulum sihirbazı** (kumandanın yön tuşlarıyla): HDMI girişi → Gemini anahtarı (QR) → çeviri yeri → hazır
-- Butonlu **menü** (OK): çeviri yeri, HDMI, anahtar, sihirbaz, çıkış
-- Anlaşılır hata mesajları (402 kredi bitti, 429 sınır, 400/401/403 anahtar)
-- Tanıtım/sosyal medya öğeleri kaldırıldı; **ortak sunucu ve telemetri varsayılan olarak kapalı** (kendi anahtarınla çalışır)
-- Hata ayıklama günlüğü: TV'de `/tmp/translateos.log`
+### New
+- **Choose the language to translate into** (24 languages). The subtitle language is detected automatically, so any language works as the source.
+- **Interface in 7 languages** (English, Türkçe, Español, Deutsch, Français, Português, Русский), following the TV's language; changeable in the menu.
+- New **language step** in the setup wizard (6 steps) and a **"Translate into"** entry in the menu.
+- **Right-to-left** display for Arabic, Persian and Hebrew translations.
+- Translation memory is kept **separately per target language**; existing Turkish memory (`memory.json`) keeps working.
+- Phone key page follows the phone's browser language (7 languages).
+- English README and docs; Turkish versions kept (`*.tr.md`, `docs/KURULUM.md`).
 
-### webOS 5.x uyumluluğu
-Node.js 8.12 / Chromium 68 düzeltmeleri (`jpeg-js`, `ws@7`, `url.URL`, flex `gap` yedeği, `\p{Script=Latin}` regex'i). Ayrıntı: `docs/WEBOS-5-uyumluluk.md`.
+### Unchanged behaviour
+Turkish target keeps its tuned rules (tone examples, TDK spelling). Upgrading from 0.4.x keeps Turkish as the target until you change it.
 
-### ⚠️ Not
-webOS 5.6.2 dışındaki TV'lerde test edilmedi. Sonuçlarını issue olarak paylaş.
+### Notes
+Not yet tested beyond LG webOS 5.6.2. Non-Latin scripts need a font on the TV; please report boxes instead of letters.

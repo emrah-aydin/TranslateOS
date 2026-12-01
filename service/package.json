@@ -1,10 +1,10 @@
 {
   "name": "com.translateos.app.service",
-  "version": "0.3.23",
+  "version": "0.5.0",
   "main": "index.js",
   "dependencies": {
-    "@jsquash/jpeg": "^1.6.0",
     "jpeg-js": "^0.4.4",
-    "ws": "^8.18.0"
-  }
+    "ws": "^7.5.10"
+  },
+  "description": "TranslateOS webOS 5+ compatible TV subtitle service"
 }

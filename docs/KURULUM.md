@@ -1,114 +1,76 @@
-# TranslateOS kurulum rehberi
+# Kurulum rehberi
 
-LG webOS TV'ye TranslateOS'u kurmak yaklaşık **10 dakika** sürer. Bir kez yapılır.
+🇬🇧 [English](INSTALL.md) · 🇹🇷 Türkçe
 
-**Gerekenler:**
-- LG webOS akıllı TV (test edilen: LG 55QNED7EB3C, webOS 26). Diğer modeller için [uyumluluk listesine](../README.md#desteklenen-tvler) bak.
-- PS5 (ya da altyazılı oyun gösteren herhangi bir cihaz), TV'ye HDMI ile bağlı.
-- Android telefon ya da bilgisayar (Windows / Mac). Sadece kurulum için, bir kez; sonra gerekmez.
-- Telefon gerekmez (sadece isteğe bağlı kendi Gemini anahtarını girmek için).
-- TV, bilgisayar ve telefon **aynı Wi-Fi** ağında olmalı.
-- Kurulum sırasında **TV açık** olmalı. Kapalı (bekleme modundaki) TV ağda görünmez, kurulum programı onu bulamaz.
+TranslateOS, LG webOS TV'ye `.ipk` paketi olarak kurulur. Bu işlem bir kez yapılır (~10 dakika). Kurulumdan sonraki ayarlar (HDMI girişi, Gemini anahtarı, çeviri yeri) TV ekranındaki adım adım sihirbazla yapılır.
 
----
+## 1. Gemini anahtarı (ücretsiz)
 
-## 1. LG geliştirici hesabı (ücretsiz)
+Çeviri Google Gemini ile yapılır; kendi anahtarına ihtiyacın var.
 
-1. [webostv.developer.lge.com](https://webostv.developer.lge.com) adresine gir.
-2. Sağ üstte **Sign In** › LG hesabınla giriş yap. Hesabın yoksa **Create Account** ile aç.
+1. [aistudio.google.com/apikey](https://aistudio.google.com/apikey) adresinde Google hesabınla giriş yap.
+2. **Create API key** ile anahtar oluştur ve bir kenara kaydet. (Faturalandırma bağlamadığın ücretsiz katman yeterlidir.)
 
-## 2. TV'de Developer Mode'u aç
+Anahtarı bilgisayara yazmana gerek yok; kurulum sihirbazı TV'de QR kod gösterir, telefonundan yapıştırırsın.
 
-1. TV'de **Apps** (LG Content Store) uygulamasını aç, **Developer Mode**'u ara ve kur.
-2. Developer Mode'u aç, 1. adımdaki hesapla giriş yap.
-3. **Dev Mode Status**'u **ON** yap. TV yeniden başlar.
-4. Developer Mode'u tekrar aç, **Key Server**'ı **ON** yap.
-5. Ekranda yazan **IP adresini** ve **Passphrase**'i (6 karakter) bir kenara not et.
+## 2. TV'de Developer Mode
 
-> Developer Mode süreli çalışır. TranslateOS bu süreyi her açılışta kontrol eder ve azaldığında **kendiliğinden uzatır**. 
+1. LG Content Store'dan **Developer Mode** uygulamasını kur ve (ücretsiz) LG geliştirici hesabınla giriş yap.
+2. **Dev Mode Status**'u **On** yap, TV yeniden başlar.
+3. Uygulamayı tekrar aç, **Key Server**'ı **On** yap.
+4. Ekranda yazan **IP adresini** ve **Passphrase**'i not et.
 
-## 3. Kurulum programını aç
+Developer Mode süreli çalışır. TranslateOS bu süreyi her açılışta kontrol eder ve azaldığında kendiliğinden uzatır.
 
-**Android telefon (en kolayı, bilgisayar gerekmez):**
+## 3. `.ipk` dosyasını TV'ye kur
 
-1. [Son sürüm sayfasından](https://github.com/emrah-aydin/TranslateOS/releases/latest) `TranslateOS.apk` dosyasını telefonuna indir ve aç.
-2. Telefon "bilinmeyen kaynaktan yükleme" iznini sorarsa **İzin ver** de, kurulumu tamamla.
-3. **TranslateOS** uygulamasını aç. Aynı Wi-Fi'deki TV'ni kendisi bulur; Developer Mode ve Key Server'ın açık olup olmadığını gösterir.
-4. TV'deki 6 karakterli kodu yaz, **TranslateOS'u kur**'a bas. Kurulum bitince TranslateOS TV'de açılır.
-
-**Mac (önerilen, uyarısız):** **Terminal** uygulamasını aç (Spotlight'ta "Terminal" yaz), şu satırı yapıştır ve Enter'a bas:
+Bilgisayarda [Node.js](https://nodejs.org) (14–16 önerilir) kurulu olmalı.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/emrah-aydin/TranslateOS/main/install.sh | sh
+npm install -g @webos-tools/cli
+
+ares-setup-device --add tv --info "{'host':'TV_IP_ADRESI','port':'9922','username':'prisoner'}"
+ares-novacom --device tv --getkey        # Passphrase'i sorar
+
+ares-install --device tv com.translateos.app_0.5.0_all.ipk
+ares-launch  --device tv com.translateos.app
 ```
 
-Komut kurulum programını indirip kendisi açar; Mac "doğrulanamadı" uyarısı göstermez.
+İstersen [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) ile de kurabilirsin: TV'yi ekle, `.ipk` dosyasını sürükle-bırak.
 
-**Windows:** [Son sürüm sayfasından](https://github.com/emrah-aydin/TranslateOS/releases/latest) `TranslateOS-Kurulum.exe` dosyasını indir.
+## 4. TV'deki kurulum sihirbazı
 
-**Mac, Terminal'siz:** Aynı sayfadan `TranslateOS-Kurulum-Mac.zip` dosyasını da indirebilirsin (aşağıdaki Mac uyarısını geçmen gerekir).
+TranslateOS ilk açıldığında 6 adım sorar. Kumandanın **yön tuşlarıyla** gezip **OK** ile seçersin:
 
-## 4. Programı aç, kodu yaz
+1. **Hoş geldin**
+2. **Dil:** hangi dile çevrilsin? (TV'nin dili önceden seçili gelir; altyazının dili otomatik algılanır.)
+3. **HDMI girişi:** konsolun takılı olduğu girişi seç (ya da *Otomatik bul*). Arkada oyun görüntüsünü görüyorsan doğrudur.
+4. **Gemini anahtarı:** TV'deki QR kodu telefonunla okut, açılan sayfaya anahtarı yapıştırıp **TV'ye kaydet**'e bas. Telefon ve TV aynı Wi-Fi ağında olmalı. Kaydedince ekran kendiliğinden ilerler.
+5. **Çeviri yeri:** *En altta*, *Üstte* ya da *Yerine*.
+6. **Hazır:** **Çeviriyi başlat**'a bas.
 
-1. Programı aç (Terminal komutuyla açtıysan zaten açılmıştır). Tarayıcında bir kurulum sayfası açılır.
-   - **Windows:** "Windows bilgisayarınızı korudu" uyarısı çıkarsa **Ek bilgi** › **Yine de çalıştır**'a bas.
-   - **Mac:** "yerel ağdaki aygıtları bulmak istiyor" diye sorarsa **İzin Ver**'e bas; bu izin olmadan program TV'yi göremez. Zip ile indirdiysen önce "doğrulanamadı" uyarısı çıkar: **Bitti**'ye bas, **Sistem Ayarları › Gizlilik ve Güvenlik**'e gir, en altta **Yine de Aç**'a bas. Program açıkken Dock'ta **TranslateOS** simgesi görünür; simgeye tıklarsan kurulum sayfası yeniden açılır.
-2. Sayfa ağdaki LG TV'ni kendisi bulur. Bulamazsa TV'nin IP adresini elle yaz.
-3. Developer Mode uygulamasındaki **Passphrase**'i (6 karakter) yaz, **TranslateOS'u kur**'a bas.
-4. Bir dakikadan kısa sürede kurulum biter ve TranslateOS TV'nde kendiliğinden açılır.
-
-> Program TranslateOS'un en son sürümünü GitHub'dan indirip kurar. Güncellemek için programı yeniden çalıştırman yeterli; çeviri hafızan ve anahtarın silinmez.
-
-## 5. (İsteğe bağlı) Kendi Gemini anahtarın
-
-TranslateOS kurulur kurulmaz anahtarsız çalışır; çeviri TranslateOS sunucusu üzerinden yapılır ve günlük bir sınırı vardır. Sınırsız kullanmak istersen kendi ücretsiz Gemini anahtarını girebilirsin:
-
-1. Kumandada **Mavi** tuşa bas, ekranda bir QR kod çıkar.
-
-   ![TranslateOS kurulum ekranı](screenshots/translateos-kurulum-qr.jpg)
-
-2. QR kodu telefonunun kamerasıyla okut.
-3. Açılan sayfadaki bağlantıdan [aistudio.google.com/apikey](https://aistudio.google.com/apikey) adresine git, Google hesabınla giriş yap, **Create API key** ile ücretsiz anahtarını al ve kopyala.
-4. Kurulum sayfasına geri dön, anahtarı yapıştır ve **TV'ye kaydet**'e bas. Anahtar sadece TV'nde saklanır.
-
-## 6. İlk açılışta izin
-
-İlk açılışta TV "bu uygulamaya izin verilsin mi?" diye sorar. **İzin ver**'e bas. TranslateOS, altyazıyı okuyabilmek için TV'nin ekran görüntüsüne ihtiyaç duyar. Bu soru sadece bir kez çıkar.
-
-Bitti. PS5'te altyazılı bir oyun aç; İngilizce altyazılar Türkçe olarak oyunun üstünde görünür.
-
----
+Sihirbazı istediğin zaman menüden yeniden açabilirsin.
 
 ## Kumanda
 
-| Tuş | Ne yapar |
+| Tuş | İşlev |
 |---|---|
-| OK ya da 🟢 Yeşil | Menü |
-| 🟡 Sarı | Türkçenin yeri: en altta (varsayılan) › İngilizcenin üstünde › İngilizcenin yerine |
-| 🔵 Mavi | Kendi Gemini anahtarını gir (isteğe bağlı, QR ekranı) |
-| 1–4 | HDMI girişini değiştir (cihaz bağlı giriş kendiliğinden seçilir) |
-| Geri | TranslateOS'u kapat, normal TV'ye dön |
+| **OK** / Yeşil | Menüyü aç/kapat (yer, HDMI, çeviri dili, anahtar, arayüz dili, sihirbaz, çıkış) |
+| ◀ ▶ ▲ ▼ | Menüde ve sihirbazda gezin / değiştir |
+| **Sarı** | Çeviri yerini değiştir |
+| **Mavi** | Gemini anahtarı ekranını aç |
+| **1–4** | HDMI girişini değiştir |
+| **Geri** | Sihirbazda önceki adım, menüde kapat, oyun ekranında çıkış |
 
 ## Sorun giderme
 
-- **QR kodu okutunca sayfa açılmıyor:** Telefon ve TV aynı Wi-Fi ağında olmalı. Misafir ağı ya da mobil veri çalışmaz.
-- **"Bu TV ekran görüntüsü vermiyor" yazıyor:** TV modelin henüz desteklenmiyor olabilir. Lütfen modelini ve webOS sürümünü (Ayarlar › Genel › Cihaz › TV Bilgisi) [GitHub'da bildir](https://github.com/emrah-aydin/TranslateOS/issues).
-- **Kurulum programı TV'yi bulamıyor:** TV açık mı? Kapalı TV ağda görünmez. TV ile bilgisayar (ya da telefon) aynı Wi-Fi ağında mı? TV'nin IP adresini Developer Mode uygulamasından okuyup sayfaya elle yaz. Mac'te yerel ağ iznini yanlışlıkla reddettiysen: **Sistem Ayarları › Gizlilik ve Güvenlik › Yerel Ağ** bölümünde **TranslateOS**'u aç, programı kapatıp yeniden aç.
-- **"Kod yanlış" diyor:** Developer Mode uygulamasındaki Passphrase'i kontrol et. Key Server'ı kapatıp açınca kod değişebilir.
-- **Uygulama listeden kayboldu:** Developer Mode kapanmış olabilir. 2. adımı tekrarla, sonra kurulum programını yeniden çalıştır.
-- **Görüntü siyah kaldı:** Kumandadan giriş tuşuna (Input) basıp HDMI girişini yeniden seç.
+- **Ekranda "Gemini kredisi bitmiş" (HTTP 402):** Anahtarın bağlı olduğu projenin kredisi bitmiş. aistudio.google.com'da yeni bir proje için anahtar oluştur, Mavi tuşla gir.
+- **"Anahtar kabul edilmedi" (400/401/403):** Anahtar yanlış ya da iptal edilmiş. Mavi tuşla yeniden gir.
+- **"İstek sınırına ulaşıldı" (429):** Ücretsiz katman sınırı doldu; biraz bekle ya da başka bir anahtar kullan.
+- **"Bu TV ekran görüntüsü vermiyor":** TV modelin desteklenmiyor olabilir. Model ve webOS sürümünle birlikte bir issue aç.
+- **Altyazı çıkmıyor:** Oyunda İngilizce altyazının açık olduğundan ve doğru HDMI girişinin seçildiğinden emin ol.
+- **Hata ayıklama:** TV'ye SSH ile bağlanıp `tail -f /tmp/translateos.log` ile servis günlüğünü izleyebilirsin.
 
-## Gelişmiş: kurulum programı olmadan
+## Gizlilik
 
-Kurulum programını kullanmak istemezsen `.ipk` dosyasını [son sürümden](https://github.com/emrah-aydin/TranslateOS/releases/latest) indirip ücretsiz [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop/releases) ile de kurabilirsin: **Add Device** (TV'nin IP adresi ve Passphrase) › **Apps** › `.ipk` dosyasını sürükle.
-
-## Kaldırma
-
-TV'nin ana ekranında TranslateOS'un üstüne gel, **OK** tuşuna basılı tut ve **Kaldır**'ı seç. Bu yol TV menüsünde de yazar.
-
-Bilgisayardaki kurulum programı kurulum bitince kendiliğinden kapanır. Mac'te açık kalırsa Dock'taki **TranslateOS** simgesine sağ tıklayıp **Çık**'a bas; ardından zip ile indirdiysen `TranslateOS.app`'i Çöp'e atabilirsin.
-
-## Ortak hafıza ve gizlilik
-
-TranslateOS çevirdiği cümleleri (İngilizce ve Türkçesi) ortak hafıza sunucusuna gönderir ve diğer oyuncuların çevirilerini indirir. Böylece aynı cümle herkese anında gelir. Sunucuya ekran görüntüsü gitmez; isim, e-posta ya da IP adresi saklanmaz, TV sadece rastgele bir kimlik numarası alır. Gemini anahtarın sadece TV'nde durur.
-
+Yalnızca altyazı bölgesinin küçük bir ekran görüntüsü, senin Gemini anahtarınla doğrudan Google'a gönderilir. TranslateOS başka bir sunucuya veri göndermez; ortak sunucu varsayılan olarak kapalıdır. Anahtar TV'de saklanır.

@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 OUT=dist/release
 SRC=dist/release-src
 rm -rf dist/release-src && mkdir -p dist/release-src dist/release
+# webOS 5 uses Node.js 8.12: install Node-8-compatible pure-JS production modules.
+# --no-optional avoids copying host-architecture native addons into the ARM TV package.
+npm install --prefix service --production --no-optional --no-audit --no-fund
 cp -R app "$SRC/app"
 cp -R service "$SRC/service"
 # Kişisel / geliştirme dosyalarını çıkar
