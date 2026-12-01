@@ -27,3 +27,6 @@ server/.wrangler/
 server/.dev.vars
 service/shared.json
 
+
+# Editör ayarları
+.vscode/

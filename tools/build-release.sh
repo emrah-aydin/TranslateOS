@@ -2,6 +2,8 @@
 # Yayın paketi: anahtar, kişisel ayar ve geliştirme dosyaları OLMADAN .ipk üretir (dist/release/).
 set -e
 cd "$(dirname "$0")/.."
+# Kaynak denetimi: kimlik/sürüm tutarlılığı, Node 8 söz dizimi, çeviri anahtarları (hata varsa paket üretilmez)
+node tools/check.js
 OUT=dist/release
 SRC=dist/release-src
 rm -rf dist/release-src && mkdir -p dist/release-src dist/release
@@ -16,4 +18,10 @@ rm -f "$SRC/app/debug-config.js"
 # Güvenlik: pakette anahtar kalmadığını doğrula
 if grep -rqE "AQ\.[A-Za-z0-9_-]{20}|AIza[0-9A-Za-z_-]{20}|gsk_|sk-ant-" "$SRC"; then echo "HATA: pakette anahtar var" >&2; exit 1; fi
 npx ares-package "$SRC/app" "$SRC/service" -o "$OUT"
+# Beklenen paket adı ve sağlama toplamı
+VER=$(node -p "require('./app/appinfo.json').version")
+IPK="com.tossubs.app_${VER}_all.ipk"
+[ -f "$OUT/$IPK" ] || { echo "HATA: $OUT/$IPK üretilmedi" >&2; exit 1; }
+(cd "$OUT" && sha256sum "$IPK" > SHA256SUMS.txt)
 ls -la "$OUT"
+cat "$OUT/SHA256SUMS.txt"

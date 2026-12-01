@@ -1,23 +1,25 @@
-## tos-subs v0.5.0 — any language, any language
+## tos-subs v0.6.0 — new identity
 
-**File:** `com.translateos.app_0.5.0_all.ipk` (keyless package, no personal files)
+**File:** `com.tossubs.app_0.6.0_all.ipk` (keyless package, no personal files; SHA-256 in `SHA256SUMS.txt`)
 
 ```bash
-ares-install --device tv com.translateos.app_0.5.0_all.ipk
-ares-launch  --device tv com.translateos.app
+ares-install --device tv com.tossubs.app_0.6.0_all.ipk
+ares-launch  --device tv com.tossubs.app
 ```
 
 ### New
-- **Choose the language to translate into** (24 languages). The subtitle language is detected automatically, so any language works as the source.
-- **Interface in 7 languages** (English, Türkçe, Español, Deutsch, Français, Português, Русский), following the TV's language; changeable in the menu.
-- New **language step** in the setup wizard (6 steps) and a **"Translate into"** entry in the menu.
-- **Right-to-left** display for Arabic, Persian and Hebrew translations.
-- Translation memory is kept **separately per target language**; existing Turkish memory (`memory.json`) keeps working.
-- Phone key page follows the phone's browser language (7 languages).
-- English README and docs; Turkish versions kept (`*.tr.md`, `docs/KURULUM.md`).
+- **New app identity:** `com.tossubs.app` (service `com.tossubs.app.service`), new name, vendor, logo and icons. Nothing in the packaged app is called TranslateOS any more, except the attribution the AGPL requires.
+- **Automatic migration:** on first launch the app imports your settings from an existing TranslateOS install (Gemini key, target language, subtitle position, translation memory, TV pairing) and skips the setup wizard. The old files are not modified. See `docs/MIGRATION.md`.
+- Runtime files renamed: log `/tmp/tos-subs.log`, capture `/tmp/tos-subs-capture.jpg`.
+- `npm run check` / `tools/check.js`: identity & version consistency, Node 8 (ES2017) syntax, UI translation keys, language lists. `tools/build-release.sh` runs it and writes `SHA256SUMS.txt` next to the `.ipk`.
+- GitHub Actions: build + checks on every push, release with `.ipk` and checksum on tags (`v*`).
+- Repository cleanup: removed the Android/desktop installer code and `install.sh` inherited from the original project, `.vscode`, and the stale checksum file; added `CHANGELOG.md`.
 
-### Unchanged behaviour
-Turkish target keeps its tuned rules (tone examples, TDK spelling). Upgrading from 0.4.x keeps Turkish as the target until you change it.
+### Upgrading
+The new app installs next to the old one. After the first launch you can remove the old one:
+```bash
+ares-install --device tv --remove com.translateos.app
+```
 
 ### Notes
-Not yet tested beyond LG webOS 5.6.2. Non-Latin scripts need a font on the TV; please report boxes instead of letters.
+Tested on LG 50UN73006LA (webOS 5.6.2) and LG 55QNED7EB3C (webOS 26). The migration was tested with a simulated old install; if your old install lives in a different location, copy `settings.json` manually (see `docs/MIGRATION.md`).

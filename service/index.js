@@ -1,4 +1,4 @@
-// TranslateOS altyazı servisi (webOS TV 5 / Node.js 8.12 uyumlu).
+// tos-subs altyazı servisi (webOS TV 5 / Node.js 8.12 uyumlu).
 // Döngü: TV ekran görüntüsü (SSAP executeOneShot) → altyazı bandı değişti mi? → Gemini (oku + çevir) → uygulamaya bildir.
 'use strict';
 var Service = require('webos-service');
@@ -9,8 +9,8 @@ var URLCtor = require('url').URL;
 var WebSocket = require('ws');
 var jpeg = require('jpeg-js');
 
-var service = new Service('com.translateos.app.service');
-console.log('[translateos] runtime=' + process.version + ' arch=' + process.arch + ' platform=' + process.platform);
+var service = new Service('com.tossubs.app.service');
+console.log('[tos-subs] runtime=' + process.version + ' arch=' + process.arch + ' platform=' + process.platform);
 process.on('uncaughtException', function (e) { try { log('ÇÖKME: ' + (e && e.stack || e)); } catch (x) {} });
 process.on('unhandledRejection', function (e) { try { log('YAKALANMAYAN: ' + (e && e.stack || e)); } catch (x) {} });
 var lastBeat = 0, loopStage = 'başlamadı';
@@ -32,10 +32,38 @@ try {
 } catch (e) { watchdogLast = 'bekçi başlatılamadı: ' + e.message; }
 var CONFIG = {};
 try { CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.local.json'), 'utf8')); } catch (e) {}   // sadece geliştirme
+// --- v0.6.0: com.translateos.app → com.tossubs.app geçişi ---
+// Yeni uygulama kimliği ayrı bir klasör ve ayrı bir uygulama demektir. Eski kurulumdan ayarlar (Gemini anahtarı, dil, yerleşim),
+// çeviri hafızası ve TV eşleşme anahtarı tek seferlik KOPYALANIR (eski dosyalara dokunulmaz); böylece kullanıcı yeniden kurulum yapmaz.
+var LEGACY_SERVICE_DIR = path.join(__dirname, '..', 'com.translateos.app.service');
+var MIGRATED_FROM = '';
+function copyIfMissing(from, to) {
+  try { if (fs.existsSync(to) || !fs.existsSync(from)) return false; fs.writeFileSync(to, fs.readFileSync(from)); return true; } catch (e) { return false; }
+}
+(function migrateLegacy() {
+  var n = 0;
+  try {
+    if (!fs.existsSync(path.join(__dirname, 'settings.json')) && fs.existsSync(LEGACY_SERVICE_DIR)) {
+      fs.readdirSync(LEGACY_SERVICE_DIR).forEach(function (name) {
+        if (/^(settings|memory|fp|shared)(\.[A-Za-z-]+)?\.json$/.test(name) && copyIfMissing(path.join(LEGACY_SERVICE_DIR, name), path.join(__dirname, name))) n++;
+      });
+      if (n) MIGRATED_FROM = 'com.translateos.app';
+    }
+    ['/media/developer/temp', '/tmp'].forEach(function (dir) {   // servis klasörü yazılamıyorsa kullanılan yedek hafıza dosyaları
+      try {
+        fs.readdirSync(dir).forEach(function (name) {
+          if (/^translateos-(memory|fp)(\.[A-Za-z-]+)?\.json$/.test(name) && copyIfMissing(path.join(dir, name), path.join(dir, name.replace(/^translateos-/, 'tos-subs-')))) n++;
+        });
+      } catch (e) {}
+    });
+    copyIfMissing('/tmp/translateos_app_client_key', '/tmp/tos-subs_app_client_key');   // TV eşleşmesi: yeniden onay istenmesin
+  } catch (e) {}
+})();
 // Kullanıcı ayarları (Gemini anahtarı vb.) TV'de saklanır; paketin içinde anahtar YOKTUR.
 var SETTINGS_FILE = path.join(__dirname, 'settings.json'), SETTINGS = {};
 try { SETTINGS = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch (e) {}
 if (SETTINGS.geminiKey) CONFIG.geminiKey = SETTINGS.geminiKey;
+if (MIGRATED_FROM && !SETTINGS.migratedFrom) { SETTINGS.migratedFrom = MIGRATED_FROM; try { fs.writeFileSync(SETTINGS_FILE + '.tmp', JSON.stringify(SETTINGS)); fs.renameSync(SETTINGS_FILE + '.tmp', SETTINGS_FILE); } catch (e) {} }
 // Dosyayı önce geçici adla yazıp yerine taşır: yarım kalmaz, eski dosyanın sahibi/izni engel olmaz.
 function writeFileSafe(file, data, cb) {
   var tmp = file + '.tmp';
@@ -46,7 +74,7 @@ function writeFileSafe(file, data, cb) {
 }
 function saveSettings() { try { fs.writeFileSync(SETTINGS_FILE + '.tmp', JSON.stringify(SETTINGS)); fs.renameSync(SETTINGS_FILE + '.tmp', SETTINGS_FILE); return true; } catch (e) { return false; } }
 var MODEL = CONFIG.model || 'gemini-flash-lite-latest';  // TV'den ölçüm: 0,7–1,0 sn (kalıcı bağlantıyla)
-var KEY_FILE = '/tmp/translateos_app_client_key';
+var KEY_FILE = '/tmp/tos-subs_app_client_key';
 // Çeviri yeri: 'above' (varsayılan) Türkçe İngilizcenin üstünde · 'cover' Türkçe İngilizcenin yerine (örter). Sarı tuşla değişir, hatırlanır.
 var PLACEMENTS = ['bottom', 'above', 'cover'];
 var placement = PLACEMENTS.indexOf(SETTINGS.placement || CONFIG.placement) >= 0 ? (SETTINGS.placement || CONFIG.placement) : 'bottom';
@@ -64,15 +92,15 @@ function emit(o) {
     try { m.respond(Object.assign({ returnValue: true }, o)); return true; } catch (e) { return false; }
   });
 }
-var FILE_LOG = '/tmp/translateos.log';
-function fileLog(s) {   // TV'de journalctl yok: hatalar /tmp/translateos.log dosyasına da yazılır (tail -f ile izlenebilir)
+var FILE_LOG = '/tmp/tos-subs.log';
+function fileLog(s) {   // TV'de journalctl yok: hatalar /tmp/tos-subs.log dosyasına da yazılır (tail -f ile izlenebilir)
   try {
     try { if (fs.statSync(FILE_LOG).size > 200000) fs.writeFileSync(FILE_LOG, ''); } catch (e) {}
     fs.appendFileSync(FILE_LOG, new Date().toISOString() + ' ' + s + '\n');
   } catch (e) {}
 }
 function log(s) {
-  console.log('[translateos] ' + s); fileLog(s); emit({ log: s });
+  console.log('[tos-subs] ' + s); fileLog(s); emit({ log: s });
   if (CONFIG.debugReceiver) {  // isteğe bağlı: geliştirme sırasında günlüğü bilgisayara gönder
     try {
       var hp = CONFIG.debugReceiver.split(':'), data = Buffer.from(JSON.stringify({ log: '[svc] ' + s }));
@@ -204,14 +232,14 @@ function screenOn(s, why) {
 var ssGuard = { registered: false, denied: 0, last: '' };
 function blockScreenSaver() {
   try {
-    var sub = service.subscribe('luna://com.webos.service.tvpower/power/registerScreenSaverRequest', { subscribe: true, clientName: 'com.translateos.app' });
+    var sub = service.subscribe('luna://com.webos.service.tvpower/power/registerScreenSaverRequest', { subscribe: true, clientName: 'com.tossubs.app' });
     sub.on('response', function (m) {
       var r = m.payload || {};
       if (r.subscribed) ssGuard.registered = true;
       if (r.returnValue === false) { ssGuard.last = 'hata: ' + (r.errorText || ''); log('Ekran koruyucu engeli kurulamadı: ' + (r.errorText || '')); }
       if (r.timestamp) {
         service.call('luna://com.webos.service.tvpower/power/responseScreenSaverRequest',
-          { clientName: 'com.translateos.app', ack: false, timestamp: r.timestamp }, function (a) {
+          { clientName: 'com.tossubs.app', ack: false, timestamp: r.timestamp }, function (a) {
             ssGuard.denied++; ssGuard.last = JSON.stringify(a.payload || {}).slice(0, 80);
             log('Ekran koruyucu açılmadan engellendi: ' + ssGuard.last);
           });
@@ -223,9 +251,9 @@ function blockScreenSaver() {
 blockScreenSaver();
 
 function keepScreenOn(s) {
-  s.subscribe('ssap://com.webos.service.tvpower/power/registerScreenSaverRequest', { subscribe: true, clientName: 'com.translateos.app' }, function (r) {
+  s.subscribe('ssap://com.webos.service.tvpower/power/registerScreenSaverRequest', { subscribe: true, clientName: 'com.tossubs.app' }, function (r) {
     if (r && r.timestamp && running) {
-      s.request('ssap://com.webos.service.tvpower/power/responseScreenSaverRequest', { clientName: 'com.translateos.app', ack: false, timestamp: r.timestamp })
+      s.request('ssap://com.webos.service.tvpower/power/responseScreenSaverRequest', { clientName: 'com.tossubs.app', ack: false, timestamp: r.timestamp })
         .then(function (a) { log('Ekran koruyucu isteği reddedildi: ' + JSON.stringify(a).slice(0, 80)); });
     }
   });
@@ -264,7 +292,7 @@ async function captureFrame() {
   var sizes = [{ width: 960, height: 540 }, { width: 1920, height: 1080 }];
   if (s) {
     for (var i = 0; i < sizes.length; i++) {
-      var payload = { path: '/tmp/translateos-capture.jpg', method: 'DISPLAY', format: 'JPG',
+      var payload = { path: '/tmp/tos-subs-capture.jpg', method: 'DISPLAY', format: 'JPG',
         width: sizes[i].width, height: sizes[i].height };
       try {
         var r = await s.request('ssap://tv/executeOneShot', payload);
@@ -279,11 +307,11 @@ async function captureFrame() {
   var endpoints = ['luna://com.webos.service.capture/executeOneShot', 'luna://com.webos.service.tv.capture/executeOneShot'];
   for (var j = 0; j < endpoints.length; j++) {
     try {
-      var lp = await lunaCall(endpoints[j], { path: '/tmp/translateos-capture.jpg', method: 'DISPLAY',
+      var lp = await lunaCall(endpoints[j], { path: '/tmp/tos-subs-capture.jpg', method: 'DISPLAY',
         format: 'JPG', width: 960, height: 540 });
       if (lp && lp.returnValue) {
         var local = await new Promise(function (resolve, reject) {
-          fs.readFile('/tmp/translateos-capture.jpg', function (err, data) { if (err) reject(err); else resolve(data); });
+          fs.readFile('/tmp/tos-subs-capture.jpg', function (err, data) { if (err) reject(err); else resolve(data); });
         });
         if (local && local.length) { log('Screen capture OK (legacy Luna service)'); return local; }
       }
@@ -698,7 +726,7 @@ function looksTurkish(t, en) {
 // Kalıcı bağlantı: her istekte yeniden TLS el sıkışması yapılmasın (TV işlemcisinde pahalı).
 var geminiAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 10000, maxSockets: 4 });
 var proxyAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 10000, maxSockets: 4 });
-// Anahtarsız mod: TV'nin kendi Gemini anahtarı yoksa istekler TranslateOS sunucusundan geçer (sunucunun anahtarıyla).
+// Anahtarsız mod: TV'nin kendi Gemini anahtarı yoksa istekler ortak sunucudan geçer (sunucunun anahtarıyla).
 var keylessReady = false, quotaUntil = 0;
 function canTranslate() { return !!CONFIG.geminiKey || keylessReady; }
 function geminiTarget(p) {
@@ -725,7 +753,7 @@ async function setupKeyless() {
     var r = await sharedReq('GET', '/v1/stats');
     keylessReady = !!(r.json && r.json.keyless);
   }
-  log(keylessReady ? 'Anahtarsız mod: çeviri TranslateOS sunucusundan' : 'Anahtarsız mod kullanılamıyor');
+  log(keylessReady ? 'Anahtarsız mod: çeviri ortak sunucudan' : 'Anahtarsız mod kullanılamıyor');
   return keylessReady;
 }
 function httpsJson(method, pathName, body) {
@@ -945,7 +973,7 @@ function normEn(t) {   // harf/rakam dışı her şey boşluk (ASCII için eski 
 var FP_FILE = null;
 function loadLangStores(lang) {
   var sfx = lang === 'tr' ? '' : '.' + lang;
-  var candidates = [path.join(__dirname, 'memory' + sfx + '.json'), '/media/developer/temp/translateos-memory' + sfx + '.json', '/tmp/translateos-memory' + sfx + '.json'];
+  var candidates = [path.join(__dirname, 'memory' + sfx + '.json'), '/media/developer/temp/tos-subs-memory' + sfx + '.json', '/tmp/tos-subs-memory' + sfx + '.json'];
   cacheByEn = {}; MEMORY_FILE = null; fpStore = []; fpDirty = false; memoryDirty = false;
   for (var i = 0; i < candidates.length; i++) {
     try {
@@ -954,7 +982,7 @@ function loadLangStores(lang) {
       MEMORY_FILE = candidates[i]; break;
     } catch (e) {}
   }
-  FP_FILE = MEMORY_FILE ? MEMORY_FILE.replace(/(translateos-)?memory(\.[A-Za-z-]+)?\.json$/, function (m, p, l) { return (p || '') + 'fp' + (l || '') + '.json'; }) : null;
+  FP_FILE = MEMORY_FILE ? MEMORY_FILE.replace(/(tos-subs-)?memory(\.[A-Za-z-]+)?\.json$/, function (m, p, l) { return (p || '') + 'fp' + (l || '') + '.json'; }) : null;
   try { if (FP_FILE && fs.existsSync(FP_FILE)) fpStore = JSON.parse(fs.readFileSync(FP_FILE, 'utf8')).map(function (e) { return { w: e.w, h: e.h, bits: unpackBits(e.b, 1920), en: e.en }; }); } catch (e) {}
 }
 // Hedef dil değişince: bekleyen kayıtlar yazılır, yeni dilin hafızası yüklenir, ekrandaki sonuç ve önbellekler temizlenir.
@@ -1024,7 +1052,7 @@ function remember(en, tr) {
 // Önce bu TV'nin kendi hafızası (tutarlılık), sonra herkesin ortak hafızası
 function memLookup(k) { return (k && (cacheByEn[k] || (LANG === 'tr' ? sharedByEn[k] : null))) || null; }
 
-// --- Ortak hafıza (TranslateOS sunucusu) ---
+// --- Ortak hafıza (isteğe bağlı sunucu) ---
 // TV açılışta ortak hafızayı bir kez indirir, sonra yarım saatte bir sadece yenileri alır; bilinen cümleler
 // yine TV'nin içinden anında bulunur. Yeni çeviriler 30 sn'de bir toplu gönderilir. Sunucuya resim gitmez,
 // sadece İngilizce cümle ve Türkçesi. Kapatmak için settings.json: { "share": false }
@@ -1063,7 +1091,7 @@ function sharedReq(method, p, body) {
   return new Promise(function (resolve) {
     var u = new URLCtor(SHARED_URL + p), data = body ? Buffer.from(JSON.stringify(body)) : null;
     var req = https.request({ hostname: u.hostname, path: u.pathname + u.search, method: method, agent: sharedAgent,
-      headers: Object.assign({ 'Accept-Encoding': 'gzip', 'User-Agent': 'TranslateOS-TV' }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) },
+      headers: Object.assign({ 'Accept-Encoding': 'gzip', 'User-Agent': 'tos-subs-tv' }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) },
       function (res) {
         var chunks = []; res.on('data', function (c) { chunks.push(c); });
         res.on('end', function () {
@@ -1509,11 +1537,11 @@ function phoneStrings(req) {
 }
 var SETUP_PORT = 8891, setupCode = String(Math.floor(100000 + Math.random() * 900000)), setupServer = null;
 var SETUP_HEAD = function (L) { return '<!doctype html><html lang="' + L.code + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-  '<title>TranslateOS ' + L.title + '</title><style>body{font-family:-apple-system,sans-serif;background:#0b1220;color:#e9f2fb;margin:0;padding:24px;max-width:520px}' +
+  '<title>tos-subs ' + L.title + '</title><style>body{font-family:-apple-system,sans-serif;background:#0b1220;color:#e9f2fb;margin:0;padding:24px;max-width:520px}' +
   'h1{font-size:26px;display:flex;align-items:center}h1 img{width:52px;height:52px;margin-right:12px}h1 b{color:#5ec8ff}p,li{color:#a9bccf;line-height:1.5}input{width:100%;box-sizing:border-box;font-size:17px;padding:14px;border-radius:10px;border:1px solid #2b3d55;background:#111a2b;color:#fff}' +
   'button{margin-top:14px;width:100%;font-size:18px;padding:14px;border:0;border-radius:10px;background:#5ec8ff;color:#06121f;font-weight:700}' +
   '.ok{background:#12351f;color:#7ef0a8;padding:12px;border-radius:10px}.err{background:#3a1515;color:#ff9a9a;padding:12px;border-radius:10px}a{color:#5ec8ff}</style></head><body>' +
-  '<h1><img src="/logo.png" alt=""><span>Translate<b>OS</b> ' + L.title + '</span></h1>'; };
+  '<h1><img src="/logo.png" alt=""><span>tos<b>-subs</b> ' + L.title + '</span></h1>'; };
 var SETUP_HTML = function (L, msg) { return SETUP_HEAD(L) + (msg || '') +
   '<ol><li>' + L.s1 + ' <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></li>' +
   '<li>' + L.s2 + '</li><li>' + L.s3 + '</li></ol>' +
@@ -1610,7 +1638,7 @@ service.register('start', function (message) {
   if (message.isSubscription) subscribers.push(message);
   log('hafıza: ' + Object.keys(cacheByEn).length + ' cümle, ' + fpStore.length + ' parmak izi (' + (MEMORY_FILE || 'yazılamıyor') + ')');
   log('start çağrıldı (abone: ' + subscribers.length + ', anahtar: ' + (CONFIG.geminiKey ? 'var' : 'YOK') + ', node ' + process.version + ')');
-  if (!keepAlive) service.activityManager.create('translateos-keepalive', function (a) { keepAlive = a; });
+  if (!keepAlive) service.activityManager.create('tos-subs-keepalive', function (a) { keepAlive = a; });
   message.respond({ returnValue: true, status: 'started', model: MODEL, hasKey: !!CONFIG.geminiKey, keyless: !CONFIG.geminiKey && !!SHARED_URL, lang: LANG });
   loop().catch(function (e) { log('döngü durdu: ' + e.message); running = false; });
 }, function (message) {
@@ -1640,7 +1668,7 @@ service.register('boxRect', function (m) {
   if (p.peek) peekAckAt = Date.now();
   m.respond({ returnValue: true });
 });
-service.register('stats', function (m) { m.respond(Object.assign({ returnValue: true, lang: LANG, node: process.version, arch: process.arch, watchdog: watchdogLast, watchdogOn: watchdogOn, screenSaverGuard: ssGuard, model: MODEL, stage: loopStage, running: running, memory: Object.keys(cacheByEn).length, shared: Object.keys(sharedByEn).length, mode: CONFIG.geminiKey ? 'own' : (keylessReady ? 'keyless' : 'none'), placement: placement, devmodeHours: devmodeHours }, stats)); });
+service.register('stats', function (m) { var mig = !!SETTINGS.migratedFrom && !SETTINGS.migratedSeen; if (mig) { SETTINGS.migratedSeen = true; saveSettings(); } m.respond(Object.assign({ returnValue: true, lang: LANG, hasKey: !!CONFIG.geminiKey, migrated: mig, node: process.version, arch: process.arch, watchdog: watchdogLast, watchdogOn: watchdogOn, screenSaverGuard: ssGuard, model: MODEL, stage: loopStage, running: running, memory: Object.keys(cacheByEn).length, shared: Object.keys(sharedByEn).length, mode: CONFIG.geminiKey ? 'own' : (keylessReady ? 'keyless' : 'none'), placement: placement, devmodeHours: devmodeHours }, stats)); });
 // --- HDMI girişi: cihaz bağlı olan girişi kendiliğinden seç ---
 // Öncelik: kullanıcının son seçtiği giriş (bağlıysa) > oyun konsolu adı taşıyan bağlı giriş > ilk bağlı giriş > HDMI 1
 var CONSOLE_RE = /ps5|ps4|playstation|xbox|switch|nintendo|steam|pc|oyun|game/i;

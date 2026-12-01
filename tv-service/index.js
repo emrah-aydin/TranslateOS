@@ -1,4 +1,4 @@
-// TranslateOS öz-test servisi: TV'nin içinden ekran görüntüsü alınabiliyor mu?
+// tos-subs öz-test servisi: TV'nin içinden ekran görüntüsü alınabiliyor mu?
 // Yollar: (1) doğrudan luna capture servisi, (2) TV'nin kendi SSAP'ına localhost'tan bağlanmak.
 // Sonuçlar uygulamaya (abonelik) ve Mac'teki alıcıya (HTTP POST) gider.
 'use strict';
@@ -8,9 +8,9 @@ var http = require('http');
 var https = require('https');
 var WebSocket = require('ws');
 
-var service = new Service('com.translateos.selftest.service');
+var service = new Service('com.tossubs.selftest.service');
 var MAC = null; // { host, port } — uygulama 'receiver' parametresiyle verir (debug-config.js)
-var KEY_FILE = '/tmp/translateos_client_key_v2';
+var KEY_FILE = '/tmp/tos-subs_client_key_v2';
 // aiowebostv'nin LG imzalı kayıt bilgisi (Home Assistant'ın kullandığı); önce imzalı, reddedilirse imzasız gönderilir.
 var REGISTRATION = require('./registration.json');
 var keepAlive = null;
@@ -120,7 +120,7 @@ async function runTests(emit) {
   // 1) Doğrudan luna capture
   var lunaUris = ['luna://com.webos.service.capture/executeOneShot', 'luna://com.webos.service.tv.capture/executeOneShot'];
   for (var i = 0; i < lunaUris.length; i++) {
-    var r = await lunaCall(lunaUris[i], { path: '/tmp/translateos_luna.jpg', method: 'DISPLAY', format: 'JPG', width: 960, height: 540 });
+    var r = await lunaCall(lunaUris[i], { path: '/tmp/tos-subs_luna.jpg', method: 'DISPLAY', format: 'JPG', width: 960, height: 540 });
     results['luna' + i] = r;
     log('LUNA ' + lunaUris[i].split('/')[2] + ' → ' + JSON.stringify(r).slice(0, 220));
   }
@@ -179,7 +179,7 @@ service.register('run', function (message) {
   var rcv = message.payload && message.payload.receiver;
   if (rcv) { var hp = String(rcv).split(':'); MAC = { host: hp[0], port: Number(hp[1] || 8790) }; }
   if (!keepAlive) {
-    service.activityManager.create('translateos-keepalive', function (a) { keepAlive = a; });
+    service.activityManager.create('tos-subs-keepalive', function (a) { keepAlive = a; });
   }
   function emit(o) { try { message.respond(Object.assign({ returnValue: true }, o)); } catch (e) {} }
   emit({ log: 'başladı' });

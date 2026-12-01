@@ -2,7 +2,7 @@
 
 🇬🇧 English · 🇹🇷 [Türkçe](KURULUM.md)
 
-TranslateOS is installed on an LG webOS TV as an `.ipk` package. You do this once (~10 minutes). Afterwards everything (language, HDMI input, Gemini key, subtitle position) is set up with a step-by-step wizard on the TV screen.
+tos-subs is installed on an LG webOS TV as an `.ipk` package. You do this once (~10 minutes). Afterwards everything (language, HDMI input, Gemini key, subtitle position) is set up with a step-by-step wizard on the TV screen.
 
 ## 1. Gemini key (free)
 
@@ -20,7 +20,7 @@ You don't need to type the key on a computer: the wizard shows a QR code on the 
 3. Open the app again and turn **Key Server** **On**.
 4. Note the **IP address** and **Passphrase** shown on screen.
 
-Developer Mode expires after a while. TranslateOS checks this on every launch and extends it automatically when it is running low.
+Developer Mode expires after a while. tos-subs checks this on every launch and extends it automatically when it is running low.
 
 ## 3. Install the `.ipk`
 
@@ -32,15 +32,15 @@ npm install -g @webos-tools/cli
 ares-setup-device --add tv --info "{'host':'TV_IP_ADDRESS','port':'9922','username':'prisoner'}"
 ares-novacom --device tv --getkey        # asks for the passphrase
 
-ares-install --device tv com.translateos.app_0.5.0_all.ipk
-ares-launch  --device tv com.translateos.app
+ares-install --device tv com.tossubs.app_0.6.0_all.ipk
+ares-launch  --device tv com.tossubs.app
 ```
 
 You can also use [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop): add the TV and drag & drop the `.ipk`.
 
 ## 4. The setup wizard on the TV
 
-On first launch TranslateOS asks 6 things. Move with the remote's **arrow keys** and select with **OK**:
+On first launch tos-subs asks 6 things. Move with the remote's **arrow keys** and select with **OK**:
 
 1. **Welcome**
 2. **Language:** which language to translate into. Your TV's language is preselected; the subtitle language is detected automatically.
@@ -71,8 +71,8 @@ You can reopen the wizard (or only the language / key step) from the menu at any
 - **No subtitles appear:** make sure subtitles are turned on in the game and the right HDMI input is selected.
 - **Wrong or odd translations:** check that the right target language is selected in the menu.
 - **Boxes instead of letters for the target language:** the TV lacks a font for that script; please open an issue.
-- **Debugging:** SSH into the TV and run `tail -f /tmp/translateos.log` to follow the service log.
+- **Debugging:** SSH into the TV and run `tail -f /tmp/tos-subs.log` to follow the service log.
 
 ## Privacy
 
-Only a small screenshot of the subtitle area is sent, directly to Google with your own Gemini key. TranslateOS sends nothing to any other server; the shared server is off by default. The key is stored on the TV.
+Only a small screenshot of the subtitle area is sent, directly to Google with your own Gemini key. tos-subs sends nothing to any other server; the shared server is off by default. The key is stored on the TV.

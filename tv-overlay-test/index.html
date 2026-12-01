@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>TranslateOS Overlay Test</title>
+<title>tos-subs Overlay Test</title>
 <style>
   /* Sayfa tamamen şeffaf: alttaki HDMI görüntüsü görünmeli. */
   html, body { margin: 0; width: 1920px; height: 1080px; background: transparent; overflow: hidden; }
@@ -19,7 +19,7 @@
 <body>
 <div id="hdmi"></div>
 <div id="sub">Merhaba, Atomic Zeplin Hizmetleri. Bugün size nasıl yardımcı olabilirim?</div>
-<div id="tag">TranslateOS overlay testi · <span id="left">20</span> sn</div>
+<div id="tag">tos-subs overlay testi · <span id="left">20</span> sn</div>
 <script>
   // mode=video: HDMI görüntüsü uygulamanın içinde, altyazı üstünde (CouchSubs yöntemi).
   var params = {};
@@ -28,7 +28,7 @@
     var v = document.createElement('video'); v.autoplay = true; v.style.width = '1920px'; v.style.height = '1080px';
     var src = document.createElement('source'); src.setAttribute('type', 'service/webos-external'); src.setAttribute('src', 'ext://hdmi:1');
     v.appendChild(src); document.getElementById('hdmi').appendChild(v);
-    document.getElementById('tag').firstChild.nodeValue = 'TranslateOS HDMI-içinde testi · ';
+    document.getElementById('tag').firstChild.nodeValue = 'tos-subs HDMI-içinde testi · ';
   }
   var left = 15;
   var t = setInterval(function () {

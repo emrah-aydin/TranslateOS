@@ -1,9 +1,9 @@
-// TranslateOS ekranı: PS5 görüntüsü uygulamanın içinde, Türkçe altyazı İngilizcenin tam üstünde.
+// tos-subs ekranı: HDMI görüntüsü uygulamanın içinde, çeviri orijinal altyazının altında/üstünde/yerine.
 // Oyun sırasında bu ekrandan çıkılmaz (TV'nin kendi HDMI ekranına geçiş kararmaya yol açıyor).
 (function () {
   var W = 1920, H = 1080;
   var KEY = { BACK: 461, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406, OK: 13 };
-  var SVC = 'luna://com.translateos.app.service/';
+  var SVC = 'luna://com.tossubs.app.service/';
   var subEl = document.getElementById('sub');
   var statusEl = document.getElementById('status');
   var menuEl = document.getElementById('menu');
@@ -179,10 +179,10 @@
   // --- Ekran koruyucu / uyku: oyun oynanırken TV uyumasın ---
   function blockScreenSaver() {
     luna('ss', 'luna://com.webos.service.tvpower/power/registerScreenSaverRequest',
-      { subscribe: true, clientName: 'com.translateos.app' }, function (r) {
+      { subscribe: true, clientName: 'com.tossubs.app' }, function (r) {
         if (r.timestamp) {
           luna('ssr', 'luna://com.webos.service.tvpower/power/responseScreenSaverRequest',
-            { clientName: 'com.translateos.app', ack: false, timestamp: r.timestamp });
+            { clientName: 'com.tossubs.app', ack: false, timestamp: r.timestamp });
         }
       });
   }
@@ -265,7 +265,7 @@
     var back = btn(t('btn.back'), function () { if (wiz.single) closeWizard(); else wizGo(s - 1); });
     var next = btn(t('btn.next'), function () { if (wiz.single) closeWizard(); else wizGo(s + 1); }, { primary: true });
     if (s === 0) {
-      return { title: '<img src="img/logo-96.png" alt="">Translate<b>OS</b>', lead: t('welcome.lead'), body: '',
+      return { title: '<img src="img/logo-96.png" alt="">tos<b>-subs</b>', lead: t('welcome.lead'), body: '',
         rows: [navRow([btn(t('btn.start'), function () { wizGo(1); }, { primary: true })])], focus: [0, 0] };
     }
     if (s === 1) {   // çeviri dili
@@ -385,9 +385,9 @@
     ];
   }
   function renderMenu() {
-    var items = menuItems(), html = '<h1><img src="img/logo-96.png" alt="">Translate<b>OS</b></h1>';
+    var items = menuItems(), html = '<h1><img src="img/logo-96.png" alt="">tos<b>-subs</b></h1>';
     for (var i = 0; i < items.length; i++) html += '<div class="mi' + (i === menu.i ? ' focus' : '') + '"><span>' + esc(items[i].label) + '</span><span>' + (items[i].cycle ? '◀ ' : '') + esc(items[i].value) + (items[i].cycle ? ' ▶' : '') + '</span></div>';
-    menuEl.innerHTML = html + '<div class="tip">' + t('menu.tip') + '</div><div class="tip" style="font-size:14px;opacity:.7">TranslateOS · AGPL-3.0 · © 2026 Emrah AYDIN and contributors</div>';
+    menuEl.innerHTML = html + '<div class="tip">' + t('menu.tip') + '</div><div class="tip" style="font-size:14px;opacity:.7">tos-subs · AGPL-3.0 · based on TranslateOS © 2026 Emrah AYDIN</div>';
   }
   function refreshMenu() {
     luna('stats', SVC + 'stats', {}, function (r) {
@@ -442,9 +442,27 @@
   blockScreenSaver();
   // Açılış: sol üstte rozet + kısa tuş ipucu. TV uygulamayı arka planda bekletip yeniden öne getirdiğinde de gösterilir.
   var welcomeTimer = null;
+  // İlk açılış: servis önceki (eski adlı) kurulumdan ayarları devraldıysa sihirbaz atlanır, değilse sihirbaz açılır.
+  var firstRunTimer = null;
+  function firstRun() {
+    var done = false;
+    function wizard() { if (done) return; done = true; clearTimeout(firstRunTimer); setTarget(target); openWizard(0); }
+    firstRunTimer = setTimeout(wizard, 2500);   // servis yanıt vermezse sihirbaz yine açılır
+    luna('stats', SVC + 'stats', {}, function (r) {
+      if (done) return;
+      if (r && r.migrated && r.hasKey) {
+        done = true; clearTimeout(firstRunTimer);
+        store.set('wizDone', '1');
+        if (r.lang) { target = r.lang; applyDir(); }
+        if (r.placement) placement = r.placement;
+        badgeEl.style.opacity = '1';
+        status(t('status.migrated'), 9000);
+      } else wizard();
+    });
+  }
   function welcome() {
     if (wiz.open) return;
-    if (!store.get('wizDone')) { setTarget(target); openWizard(0); return; }   // ilk açılış: adım adım kurulum
+    if (!store.get('wizDone')) { firstRun(); return; }   // ilk açılış: eski kurulumdan geçiş ya da adım adım kurulum
     badgeEl.style.opacity = '1';
     clearTimeout(welcomeTimer);
     welcomeTimer = setTimeout(function () { badgeEl.style.opacity = '0'; }, 6000);

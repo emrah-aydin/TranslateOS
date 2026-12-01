@@ -1,5 +1,5 @@
 name: TV compatibility report / TV uyumluluk bildirimi
-description: Report the TV model you tried TranslateOS on and the result
+description: Report the TV model you tried tos-subs on and the result
 title: "[Compatibility] Model: "
 labels: ["compatibility"]
 body:
@@ -42,4 +42,4 @@ body:
     id: notes
     attributes:
       label: Notes
-      description: Delay, error messages (log lines from /tmp/translateos.log help), anything else
+      description: Delay, error messages (log lines from /tmp/tos-subs.log help), anything else

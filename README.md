@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/img/translateos-logo.png" width="128" alt="TranslateOS logo"></p>
+<p align="center"><img src="docs/img/tos-subs-logo.png" width="128" alt="tos-subs logo"></p>
 
 # tos-subs
 
@@ -36,10 +36,14 @@ In short:
    npm install -g @webos-tools/cli
    ares-setup-device --add tv --info "{'host':'TV_IP_ADDRESS','port':'9922','username':'prisoner'}"
    ares-novacom --device tv --getkey
-   ares-install --device tv com.translateos.app_0.5.0_all.ipk
-   ares-launch  --device tv com.translateos.app
+   ares-install --device tv com.tossubs.app_0.6.0_all.ipk
+   ares-launch  --device tv com.tossubs.app
    ```
 4. Follow the wizard on the TV: pick the language to translate into, pick the HDMI input, scan the QR code with your phone to enter the key.
+
+### Upgrading from TranslateOS (≤ 0.5.x)
+
+From 0.6.0 the app has a new identity (`com.tossubs.app`), so it installs **next to** the old `com.translateos.app` instead of replacing it. On first launch it **imports your settings automatically** (Gemini key, languages, subtitle position, translation memory, TV pairing), so you don't set anything up again. Then you can remove the old app. Details: [docs/MIGRATION.md](docs/MIGRATION.md).
 
 ## Remote control
 
@@ -65,7 +69,7 @@ sh tools/build-release.sh        # keyless package → dist/release/*.ipk
 
 The script leaves personal/dev files out of the package and aborts if an API key is found inside. The service runs on **Node.js 8.12**, so don't add modern syntax (`??`, `?.`, `\p{…}`, `catch {}`…) to the service code. webOS 5 notes: [docs/WEBOS-5-compat.md](docs/WEBOS-5-compat.md).
 
-Debugging: the service log is at `/tmp/translateos.log` on the TV.
+Debugging: the service log is at `/tmp/tos-subs.log` on the TV. Changes per release: [CHANGELOG.md](CHANGELOG.md).
 
 ## Supported TVs
 

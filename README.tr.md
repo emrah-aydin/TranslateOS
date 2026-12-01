@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/img/translateos-logo.png" width="128" alt="TranslateOS logosu"></p>
+<p align="center"><img src="docs/img/tos-subs-logo.png" width="128" alt="tos-subs logosu"></p>
 
 # tos-subs
 
@@ -33,10 +33,14 @@ Kısaca:
    npm install -g @webos-tools/cli
    ares-setup-device --add tv --info "{'host':'TV_IP_ADRESI','port':'9922','username':'prisoner'}"
    ares-novacom --device tv --getkey
-   ares-install --device tv com.translateos.app_0.5.0_all.ipk
-   ares-launch  --device tv com.translateos.app
+   ares-install --device tv com.tossubs.app_0.6.0_all.ipk
+   ares-launch  --device tv com.tossubs.app
    ```
 4. TV'de uygulama açılınca sihirbazı izle: çeviri dilini seç, HDMI girişini seç, anahtarı QR kodla telefondan gir.
+
+### TranslateOS'tan (≤ 0.5.x) yükseltme
+
+0.6.0'dan itibaren uygulamanın yeni bir kimliği var (`com.tossubs.app`); bu yüzden eski `com.translateos.app`'in **yerine geçmez, yanına kurulur**. İlk açılışta **ayarların otomatik aktarılır** (Gemini anahtarı, diller, altyazı yeri, çeviri hafızası, TV eşleşmesi); yeniden kurulum yapmazsın. Sonra eski uygulamayı kaldırabilirsin. Ayrıntı: [docs/MIGRATION.md](docs/MIGRATION.md).
 
 ## Kumanda
 
@@ -63,7 +67,7 @@ sh tools/build-release.sh        # anahtarsız paket → dist/release/*.ipk
 
 Betik kişisel/geliştirme dosyalarını pakete koymaz ve pakette API anahtarı kalıp kalmadığını denetler. Servis **Node.js 8.12** üzerinde çalışır; servis koduna modern sözdizimi (`??`, `?.`, `\p{…}`, `catch {}` vb.) eklenmemelidir. webOS 5 uyumluluk notları: [docs/WEBOS-5-uyumluluk.md](docs/WEBOS-5-uyumluluk.md).
 
-Hata ayıklama: TV'de servis günlüğü `/tmp/translateos.log` dosyasındadır.
+Hata ayıklama: TV'de servis günlüğü `/tmp/tos-subs.log` dosyasındadır. Sürüm geçmişi: [CHANGELOG.md](CHANGELOG.md).
 
 ## Desteklenen TV'ler
 

@@ -34,6 +34,7 @@ sh tools/build-release.sh
 ## Ek düzeltme (v0.3.24–0.4.0)
 
 - `service/index.js` içindeki `CLEAN_TR` regex'i `\p{Script=Latin}` (Unicode property escape, Node 10+/V8 6.4+) kullanıyordu. Node.js 8.12'de bu, dosya yüklenirken `SyntaxError` verip servisin hiç başlamamasına yol açabilir. Aynı davranışı veren açık Latin harf aralıklarıyla (`A-Za-z`, `\u00C0–\u024F`, `\u1E00–\u1EFF`) değiştirildi.
-- v0.4.0: "Google'a ulaşılamıyor" uyarısı artık gerçek hata nedenini de gösteriyor. Servis günlüğü ayrıca TV'de `/tmp/translateos.log` dosyasına yazılıyor (`tail -f /tmp/translateos.log`); webOS 5'te `journalctl` günlüğü yok.
+- v0.4.0: "Google'a ulaşılamıyor" uyarısı artık gerçek hata nedenini de gösteriyor. Servis günlüğü ayrıca TV'de `/tmp/tos-subs.log` dosyasına yazılıyor (`tail -f /tmp/tos-subs.log`); webOS 5'te `journalctl` günlüğü yok.
 - v0.4.0: Ortak sunucu (`sharedServer`) varsayılan olarak kapalı; açmak için `service/config.local.json` içine `"sharedServer": "https://..."` yazılır. Kapalıyken TV başka bir sunucuya bağlanmaz.
 - v0.5.0: Çok dil: hedef dil seçimi (24 dil), kaynak dil otomatik algılama, arayüz 7 dil, dil başına ayrı hafıza (memory.<kod>.json), sağdan sola (ar/fa/he); JSON anahtarları src/out/lang (eski en/tr okunmaya devam eder).
+- v0.6.0: Yeni kimlik (`com.tossubs.app`), eski kurulumdan otomatik ayar/hafıza/eşleşme aktarımı, `tools/check.js` denetimi. Ayrıntı: [MIGRATION.md](MIGRATION.md).

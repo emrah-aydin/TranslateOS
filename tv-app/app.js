@@ -28,7 +28,7 @@
 
   // A) Web uygulamasından doğrudan luna capture
   luna('luna://com.webos.service.capture/executeOneShot',
-    { path: '/tmp/translateos_app.jpg', method: 'DISPLAY', format: 'JPG', width: 960, height: 540 },
+    { path: '/tmp/tos-subs_app.jpg', method: 'DISPLAY', format: 'JPG', width: 960, height: 540 },
     function (r) { log('Web app → luna capture: ' + JSON.stringify(r).slice(0, 200), r.returnValue ? 'ok' : 'bad'); });
 
   // D) Web uygulamasından localhost WebSocket erişimi
@@ -41,7 +41,7 @@
   });
 
   // Servis testleri
-  luna('luna://com.translateos.selftest.service/run', { subscribe: true, receiver: RECEIVER }, function (r) {
+  luna('luna://com.tossubs.selftest.service/run', { subscribe: true, receiver: RECEIVER }, function (r) {
     if (r.log) log('[servis] ' + r.log, /SONUÇ|EŞLEŞTİ|indirildi/.test(r.log) ? 'ok' : (/hata|başarısız|HATA/i.test(r.log) ? 'bad' : ''));
     if (r.image) { document.getElementById('img').src = r.image; document.getElementById('tag').textContent = r.tag; }
     if (r.returnValue === false) log('[servis] çağrı hatası: ' + JSON.stringify(r), 'bad');

@@ -1,5 +1,5 @@
 {
-  "id": "com.translateos.app.service",
-  "description": "TranslateOS altyazı servisi",
-  "services": [ { "name": "com.translateos.app.service", "description": "Ekranı okur, çevirir, uygulamaya bildirir" } ]
+  "id": "com.tossubs.app.service",
+  "description": "tos-subs subtitle service",
+  "services": [ { "name": "com.tossubs.app.service", "description": "Ekranı okur, çevirir, uygulamaya bildirir" } ]
 }

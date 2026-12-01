@@ -1,9 +1,9 @@
 {
-  "id": "com.translateos.selftest.service",
+  "id": "com.tossubs.selftest.service",
   "description": "SelfCap test service",
   "services": [
     {
-      "name": "com.translateos.selftest.service",
+      "name": "com.tossubs.selftest.service",
       "description": "capture test"
     }
   ]

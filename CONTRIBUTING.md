@@ -23,7 +23,7 @@ Thanks for helping improve tos-subs!
 
 - **Never commit secrets.** API keys, TV pairing keys, IP addresses and personal data must not be committed. `local/`, `service/config.local.json` and `tv-app/debug-config.js` are git-ignored; keep it that way.
 - **Language.** New code comments and UI strings should be in English (UI strings go through `app/i18n.js`). Older comments may still be Turkish.
-- **Keep the service Node 8.12 compatible** (no `??`, `?.`, `\p{…}`, optional `catch` binding, object spread…). `tools/build-release.sh` and a quick `acorn` parse with `ecmaVersion: 2017` catch most issues.
+- **Keep the service Node 8.12 compatible** (no `??`, `?.`, `\p{…}`, optional `catch` binding, object spread…). `npm run check` (also run by `tools/build-release.sh` and CI) parses the code as ES2017 and checks app/service identity, translations and language lists.
 - **Stability first.** Test any change that could blank or freeze the game picture on a real TV.
 
 ## License

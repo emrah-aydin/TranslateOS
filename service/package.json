@@ -1,10 +1,10 @@
 {
-  "name": "com.translateos.app.service",
-  "version": "0.5.0",
+  "name": "com.tossubs.app.service",
+  "version": "0.6.0",
   "main": "index.js",
   "dependencies": {
     "jpeg-js": "^0.4.4",
     "ws": "^7.5.10"
   },
-  "description": "TranslateOS webOS 5+ compatible TV subtitle service"
+  "description": "tos-subs subtitle service for LG webOS TVs (Node.js 8.12 compatible)"
 }

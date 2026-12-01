@@ -1,4 +1,4 @@
-// TranslateOS ortak çeviri hafızası
+// tos-subs ortak çeviri hafızası (TranslateOS tabanlı)
 // Copyright (C) 2026 Emrah AYDIN. AGPL-3.0.
 //
 // TV'ler açılışta hafızayı indirir (/v1/pack), yeni çevirilerini toplu gönderir (/v1/add).
@@ -51,7 +51,7 @@ function compatPage(rows) {
     return `<tr><td>${esc(r.model)}</td><td>${esc(r.webos)}</td><td>${st}</td><td>${r.tv}</td><td>${r.cap ? (r.cap / 1000).toFixed(2) + ' sn' : '–'}</td><td>${r.tr ? (r.tr / 1000).toFixed(1) + ' sn' : '–'}</td></tr>`;
   }).join('');
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TranslateOS · TV uyumluluk listesi</title><style>
+<title>tos-subs · TV uyumluluk listesi</title><style>
 body{margin:0;background:#070b12;color:#e9f2fb;font:16px/1.5 -apple-system,Roboto,"Segoe UI",sans-serif}
 main{max-width:900px;margin:0 auto;padding:28px 16px}h1{margin:0 0 4px;font-size:28px}h1 b{color:#5ec8ff}p{color:#8fa3b8;margin:0 0 18px}
 .card{background:rgba(10,16,26,.92);border:1px solid rgba(94,200,255,.22);border-radius:16px;overflow-x:auto}
@@ -59,7 +59,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:12px 14px
 th{color:#8fa3b8;font-weight:600;font-size:13px}tr:last-child td{border-bottom:0}.ok{color:#4cd08a}.bad{color:#ff6b6b}.mid{color:#f5c542}
 a{color:#5ec8ff}.empty{padding:24px;color:#8fa3b8}</style></head><body><main>
 <h1>Translate<b>OS</b> · TV uyumluluk listesi</h1>
-<p>Bu liste, TranslateOS'u kuran TV'lerin ilk açılışta gönderdiği anonim sonuçlardan kendiliğinden oluşur (model, webOS sürümü, ekran okuma). İsim, IP ya da görüntü toplanmaz.</p>
+<p>Bu liste, tos-subs'ı kuran TV'lerin ilk açılışta gönderdiği anonim sonuçlardan kendiliğinden oluşur (model, webOS sürümü, ekran okuma). İsim, IP ya da görüntü toplanmaz.</p>
 <div class="card">${rows.length ? `<table><thead><tr><th>Model</th><th>webOS</th><th>Durum</th><th>TV sayısı</th><th>Ekran okuma</th><th>Çeviri</th></tr></thead><tbody>${tr}</tbody></table>` : '<div class="empty">Henüz rapor yok.</div>'}</div>
 </main></body></html>`;
 }
@@ -117,7 +117,7 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST' } });
 
     try {
-      if (path === '/' ) return json({ name: 'TranslateOS', ok: true });
+      if (path === '/' ) return json({ name: 'tos-subs', ok: true });
 
       if (path === '/v1/register' && req.method === 'POST') {
         // Aynı bağlantıdan günde en fazla REG_PER_DAY kayıt. IP saklanmaz: günlük tuzlu tek yönlü özet tutulur.

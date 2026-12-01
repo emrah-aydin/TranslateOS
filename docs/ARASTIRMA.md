@@ -115,7 +115,7 @@ Henüz ölçülmedi: HDMI uygulamanın içindeyken tuş gecikmesi, 120 Hz / VRR 
 
 ## Sürüm 0.1: TV'de canlı Türkçe altyazı (çalışıyor)
 
-`app/` + `service/` (`com.translateos.app`). Akış: SSAP ile ekran görüntüsü (saniyede ~2 kare) → altyazı bölgesinde "koyu kenarlı beyaz yazı" imzası → yeni yazıysa bölge kırpılır → `gemini-3.5-flash-lite` (okuma + çeviri tek istekte) → uygulama, oyunun üstüne Türkçe kutu çizer.
+`app/` + `service/` (`com.tossubs.app`). Akış: SSAP ile ekran görüntüsü (saniyede ~2 kare) → altyazı bölgesinde "koyu kenarlı beyaz yazı" imzası → yeni yazıysa bölge kırpılır → `gemini-3.5-flash-lite` (okuma + çeviri tek istekte) → uygulama, oyunun üstüne Türkçe kutu çizer.
 
 - **Değişim algılama:** Oransal imza farkı kullanılıyor. Aynı cümle ardışık karelerde 0,02–0,07 fark veriyor; farklı cümleler 0,33–0,87. Eşik 0,2. İlk sürümdeki mutlak fark (eşik 0,04) arka arkaya gelen cümleleri kaçırıyordu.
 - **Gecikme (TV'den):** Gemini isteği 1,1–2,1 sn, yakalama ~0,3 sn.

@@ -1,10 +1,10 @@
 {
-  "id": "com.translateos.overlaytest",
+  "id": "com.tossubs.overlaytest",
   "version": "0.0.1",
-  "vendor": "TranslateOS",
+  "vendor": "tos-subs",
   "type": "web",
   "main": "index.html",
-  "title": "TranslateOS Overlay Test",
+  "title": "tos-subs Overlay Test",
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",
   "transparent": true,

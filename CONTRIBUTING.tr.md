@@ -23,7 +23,7 @@ tos-subs'u geliştirmek istediğin için teşekkürler!
 
 - **Gizli bilgi gönderme.** API anahtarı, TV eşleşme anahtarı, IP adresi ve kişisel bilgi commit'e girmez. `local/`, `service/config.local.json` ve `tv-app/debug-config.js` git dışındadır; öyle kalsın.
 - **Dil.** Yeni kod yorumları ve arayüz metinleri İngilizce olsun (arayüz metinleri `app/i18n.js` üzerinden). Eski yorumlar Türkçe kalabilir.
-- **Servisi Node 8.12 uyumlu tut** (`??`, `?.`, `\p{…}`, isteğe bağlı `catch` bağlama, nesne yayılımı yok).
+- **Servisi Node 8.12 uyumlu tut** (`??`, `?.`, `\p{…}`, isteğe bağlı `catch` bağlama, nesne yayılımı yok). `npm run check` (build betiği ve CI de çalıştırır) kodu ES2017 olarak ayrıştırır; kimlik, çeviri ve dil listelerini denetler.
 - **Stabilite önce gelir.** Oyun görüntüsünün kararmasına ya da donmasına yol açabilecek değişiklikleri TV'de mutlaka dene.
 
 ## Lisans

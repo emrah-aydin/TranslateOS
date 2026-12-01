@@ -1,0 +1,48 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write   # tag push → create a release with the .ipk
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dev dependencies (webOS CLI, acorn)
+        run: npm ci
+      - name: Source checks (identity, ES2017 syntax, translations, language lists)
+        run: npm run check
+      - name: Build the .ipk
+        run: sh tools/build-release.sh
+      - name: Verify package contents
+        run: |
+          IPK=$(ls dist/release/com.tossubs.app_*_all.ipk)
+          mkdir /tmp/ipk && cd /tmp/ipk && ar x "$GITHUB_WORKSPACE/$IPK"
+          tar tzf data.tar.gz | grep -q 'usr/palm/applications/com.tossubs.app/appinfo.json'
+          tar tzf data.tar.gz | grep -q 'usr/palm/services/com.tossubs.app.service/index.js'
+          if tar xzf data.tar.gz -O | grep -aqE 'AIza[0-9A-Za-z_-]{20}|gsk_|sk-ant-'; then echo "API key found in package" >&2; exit 1; fi
+          if tar tzf data.tar.gz | grep -qE 'config\.local|/settings\.json|/memory.*\.json|/fp.*\.json'; then echo "personal file found in package" >&2; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tos-subs-ipk
+          path: |
+            dist/release/*.ipk
+            dist/release/SHA256SUMS.txt
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/release/*.ipk
+            dist/release/SHA256SUMS.txt
+          body_path: RELEASE_NOTES.md

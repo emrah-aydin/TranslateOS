@@ -1,15 +1,19 @@
 {
-  "name": "translateos",
+  "name": "tos-subs",
   "private": true,
   "description": "Real-time game subtitle translator for LG webOS TVs (HDMI input, any language to any language, Google Gemini)",
   "scripts": {
     "setup": "npm install && npm install --prefix service --production --no-optional && npm install --prefix tv-service",
+    "check": "node tools/check.js",
+    "build": "sh tools/build-release.sh",
     "package": "ares-package tv-app tv-service -o dist",
-    "install-tv": "ares-install -d tv dist/com.translateos.selftest_0.0.1_all.ipk",
-    "launch-tv": "ares-launch -d tv com.translateos.selftest",
+    "install-tv": "ares-install -d tv dist/com.tossubs.selftest_0.0.1_all.ipk",
+    "launch-tv": "ares-launch -d tv com.tossubs.selftest",
     "receiver": ".venv/bin/python tools/receiver.py"
   },
   "devDependencies": {
-    "@webos-tools/cli": "^3.2.6"
-  }
+    "@webos-tools/cli": "^3.2.6",
+    "acorn": "^8.19.0"
+  },
+  "version": "0.6.0"
 }
