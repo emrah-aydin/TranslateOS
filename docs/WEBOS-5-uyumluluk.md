@@ -38,3 +38,4 @@ sh tools/build-release.sh
 - v0.4.0: Ortak sunucu (`sharedServer`) varsayılan olarak kapalı; açmak için `service/config.local.json` içine `"sharedServer": "https://..."` yazılır. Kapalıyken TV başka bir sunucuya bağlanmaz.
 - v0.5.0: Çok dil: hedef dil seçimi (24 dil), kaynak dil otomatik algılama, arayüz 7 dil, dil başına ayrı hafıza (memory.<kod>.json), sağdan sola (ar/fa/he); JSON anahtarları src/out/lang (eski en/tr okunmaya devam eder).
 - v0.6.0: Yeni kimlik (`com.tossubs.app`), eski kurulumdan otomatik ayar/hafıza/eşleşme aktarımı, `tools/check.js` denetimi. Ayrıntı: [MIGRATION.md](MIGRATION.md).
+- v0.7.0: `service/perf.js` (ölçüm, geri çekilme, bellek sınırı), Tanılama ekranı, boru hattı bekçisi, `npm test`. Ayrıntı: [PERFORMANCE.md](PERFORMANCE.md).

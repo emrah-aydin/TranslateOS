@@ -1,25 +1,20 @@
-## tos-subs v0.6.0 — new identity
+## tos-subs v0.7.0 — performance and resilience
 
-**File:** `com.tossubs.app_0.6.0_all.ipk` (keyless package, no personal files; SHA-256 in `SHA256SUMS.txt`)
+**File:** `com.tossubs.app_0.7.0_all.ipk` (keyless package, no personal files; SHA-256 in `SHA256SUMS.txt`)
 
 ```bash
-ares-install --device tv com.tossubs.app_0.6.0_all.ipk
+ares-install --device tv com.tossubs.app_0.7.0_all.ipk
 ares-launch  --device tv com.tossubs.app
 ```
 
-### New
-- **New app identity:** `com.tossubs.app` (service `com.tossubs.app.service`), new name, vendor, logo and icons. Nothing in the packaged app is called TranslateOS any more, except the attribution the AGPL requires.
-- **Automatic migration:** on first launch the app imports your settings from an existing TranslateOS install (Gemini key, target language, subtitle position, translation memory, TV pairing) and skips the setup wizard. The old files are not modified. See `docs/MIGRATION.md`.
-- Runtime files renamed: log `/tmp/tos-subs.log`, capture `/tmp/tos-subs-capture.jpg`.
-- `npm run check` / `tools/check.js`: identity & version consistency, Node 8 (ES2017) syntax, UI translation keys, language lists. `tools/build-release.sh` runs it and writes `SHA256SUMS.txt` next to the `.ipk`.
-- GitHub Actions: build + checks on every push, release with `.ipk` and checksum on tags (`v*`).
-- Repository cleanup: removed the Android/desktop installer code and `install.sh` inherited from the original project, `.vscode`, and the stale checksum file; added `CHANGELOG.md`.
+Upgrading from 0.6.x needs nothing special: same app ID, settings stay.
 
-### Upgrading
-The new app installs next to the old one. After the first launch you can remove the old one:
-```bash
-ares-install --device tv --remove com.translateos.app
-```
+### New
+- **Diagnostics screen** (menu › Diagnostics): delay (avg / p95), Gemini time, requests, share answered without Gemini, frames skipped, capture/analysis time, memory (now / peak), uptime, auto-restarts, last error.
+- **Smart retry pauses:** exponential for network trouble, 15 s for rate limits, 60 s for key/credit errors (no more one request per frame when credit is used up or the network is down).
+- **Bounded memory:** caps for saved sentences and caches; per-request bookkeeping no longer grows during long sessions; cache shedding above 200 MB.
+- **Pipeline watchdog:** restarts capture and the main loop if it stalls for 30 s.
+- `npm test` (76 checks, no TV needed) runs in CI and in the build script; `docs/PERFORMANCE.md` explains the pipeline and the numbers.
 
 ### Notes
-Tested on LG 50UN73006LA (webOS 5.6.2) and LG 55QNED7EB3C (webOS 26). The migration was tested with a simulated old install; if your old install lives in a different location, copy `settings.json` manually (see `docs/MIGRATION.md`).
+The Diagnostics numbers are measured on your TV; please share them (or the `perf:` lines in `/tmp/tos-subs.log`) in an issue if something looks off. Frame comparison, caches and stale-reply protection already existed; 0.7.0 makes them measurable and adds the safety nets above.

@@ -18,7 +18,8 @@ LG webOS TV'de HDMI girişinden (PS5, Xbox, PC vb.) gelen **oyun altyazısını 
 - 💾 Çevrilen cümleler (dil başına ayrı) TV'de saklanır; aynı cümle hep aynı çeviriyle çıkar
 - 🎭 Konuşmacı adı açıksa çeviri de adıyla gelir
 - 📺 Kumandayla menü: çeviri yeri, HDMI girişi, anahtar, sihirbaz, çıkış
-- 💬 Anlaşılır hata mesajları (kredi bitti, anahtar geçersiz, sınır doldu…)
+- 💬 Anlaşılır hata mesajları (kredi bitti, anahtar geçersiz, sınır doldu…) ve API'yi yormayan akıllı yeniden deneme molaları
+- 📊 **Tanılama ekranı** (menü): gecikme, istek sayısı, önbellek payı, bellek, otomatik yeniden başlatma; hepsi yerel ([docs/PERFORMANCE.md](docs/PERFORMANCE.md))
 - 🔒 Başka bir sunucuya veri göndermez; yalnızca altyazı bölgesinin küçük görüntüsü **senin anahtarınla** Google'a gider
 
 ## Kurulum

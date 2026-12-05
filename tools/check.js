@@ -46,7 +46,7 @@ scan('app'); scan('service');
 
 // 2) Söz dizimi (Node 8.12 = ES2017)
 var acorn = require('acorn');
-['service/index.js', 'app/app.js', 'app/i18n.js'].forEach(function (p) {
+['service/index.js', 'service/perf.js', 'app/app.js', 'app/i18n.js'].forEach(function (p) {
   try { acorn.parse(read(p), { ecmaVersion: 2017, allowHashBang: true }); } catch (e) { fail(p + ': ES2017 söz dizimi hatası: ' + e.message); }
 });
 

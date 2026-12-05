@@ -9,11 +9,12 @@
     "package": "ares-package tv-app tv-service -o dist",
     "install-tv": "ares-install -d tv dist/com.tossubs.selftest_0.0.1_all.ipk",
     "launch-tv": "ares-launch -d tv com.tossubs.selftest",
-    "receiver": ".venv/bin/python tools/receiver.py"
+    "receiver": ".venv/bin/python tools/receiver.py",
+    "test": "node tools/test.js"
   },
   "devDependencies": {
     "@webos-tools/cli": "^3.2.6",
     "acorn": "^8.19.0"
   },
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

@@ -22,6 +22,8 @@ jobs:
         run: npm ci
       - name: Source checks (identity, ES2017 syntax, translations, language lists)
         run: npm run check
+      - name: Tests (perf helpers, backoff, housekeeping, watchdog)
+        run: npm test
       - name: Build the .ipk
         run: sh tools/build-release.sh
       - name: Verify package contents

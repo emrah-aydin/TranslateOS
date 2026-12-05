@@ -21,7 +21,8 @@ tos-subs reads the subtitles from the screen of whatever is connected over HDMI 
 - 💾 Translated sentences are remembered on the TV (separately per language), so a repeated line always gets the same translation
 - 🎭 Speaker names are kept when the game shows them
 - 📺 On-screen menu: position, HDMI input, target language, Gemini key, interface language, wizard, exit
-- 💬 Clear error messages (credit used up, invalid key, rate limit…)
+- 💬 Clear error messages (credit used up, invalid key, rate limit…) and smart retry pauses instead of hammering the API
+- 📊 **Diagnostics screen** (menu): delay, requests, cache share, memory, auto-restarts — all local ([docs/PERFORMANCE.md](docs/PERFORMANCE.md))
 - 🔒 No telemetry and no third-party server: only a small image of the subtitle area goes to Google, **with your own API key**
 
 ## Install
@@ -69,7 +70,7 @@ sh tools/build-release.sh        # keyless package → dist/release/*.ipk
 
 The script leaves personal/dev files out of the package and aborts if an API key is found inside. The service runs on **Node.js 8.12**, so don't add modern syntax (`??`, `?.`, `\p{…}`, `catch {}`…) to the service code. webOS 5 notes: [docs/WEBOS-5-compat.md](docs/WEBOS-5-compat.md).
 
-Debugging: the service log is at `/tmp/tos-subs.log` on the TV. Changes per release: [CHANGELOG.md](CHANGELOG.md).
+Run the checks and tests with `npm run check` and `npm test`. Debugging: the service log is at `/tmp/tos-subs.log` on the TV. Changes per release: [CHANGELOG.md](CHANGELOG.md).
 
 ## Supported TVs
 

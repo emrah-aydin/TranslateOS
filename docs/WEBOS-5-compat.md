@@ -31,3 +31,9 @@ This source targets LG webOS 5.x: **Node.js 8.12** for the service and **Chromiu
 - On first start the new service copies `settings.json`, `memory*.json`, `fp*.json` and `shared.json` from the sibling directory of the old service, plus the old memory files under `/media/developer/temp` and `/tmp` and the SSAP pairing key. Old files are never modified. See [MIGRATION.md](MIGRATION.md).
 - Runtime file names changed: log `/tmp/tos-subs.log`, capture `/tmp/tos-subs-capture.jpg`, fallback memory `tos-subs-memory*.json`, keep-alive activity `tos-subs-keepalive`.
 - `node tools/check.js` (run by `tools/build-release.sh`) verifies that app ID, service ID, `services.json`, `service/package.json`, `app/app.js` and the version numbers agree, that no old-name leftovers exist outside the migration code, that the code parses as ES2017 (Node 8.12), that all UI languages have the same keys, and that the app and service language lists match.
+
+## Performance and resilience (v0.7.0)
+
+- `service/perf.js` holds the metrics, the retry backoff and the cache caps as plain ES2017 so they can be tested without a TV (`npm test`).
+- `tools/test.js` loads `service/index.js` with stubbed `webos-service`, `ws` and `jpeg-js` and checks the perf endpoint, housekeeping, watchdog detection and that the wiring is still in place.
+- `captureWorker(delay, gen)` and `loop()` carry a generation number (`loopGen`); the pipeline watchdog bumps it to retire old workers instead of killing the whole service.

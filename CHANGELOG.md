@@ -2,6 +2,14 @@
 
 All notable changes to tos-subs. tos-subs is derived from TranslateOS by Emrah AYDIN (AGPL-3.0); entries up to 0.3.x describe the upstream project.
 
+## 0.7.0 — Performance and resilience
+- **Diagnostics screen** (menu › Diagnostics): end-to-end delay (avg / p95), Gemini time, requests, share answered without Gemini, frames skipped, capture/analysis time, memory (now / peak), uptime, auto-restarts, last error. All local.
+- **Retry backoff:** exponential pause (1 → 20 s) for timeouts/network/5xx, 15 s for rate limits, 60 s for key/credit errors (reset when a new key is saved). Previously only HTTP 429 paused requests, so a depleted credit or lost network re-sent a request on every new frame.
+- **Bounded memory:** caps for saved sentences (30 000), image cache (300 / 15 min) and per-request bookkeeping that used to grow forever; shedding above 200 MB.
+- **Pipeline watchdog:** restarts capture and the main loop if it makes no progress for 30 s; the old worker-thread watchdog stays.
+- `in-flight` counter can no longer go negative after a restart.
+- New `service/perf.js` (metrics, backoff, caps) with `npm test` (76 checks, no TV needed); CI and `build-release.sh` run it. `docs/PERFORMANCE.md` explains the pipeline and the numbers.
+
 ## 0.6.0 — New identity
 - New app identity `com.tossubs.app` / `com.tossubs.app.service`, new name, vendor, logo and icons.
 - Automatic migration of settings, translation memory and TV pairing from an existing TranslateOS install (`docs/MIGRATION.md`).

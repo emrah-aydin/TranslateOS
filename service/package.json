@@ -1,6 +1,6 @@
 {
   "name": "com.tossubs.app.service",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "main": "index.js",
   "dependencies": {
     "jpeg-js": "^0.4.4",

@@ -8,6 +8,8 @@ var https = require('https');
 var URLCtor = require('url').URL;
 var WebSocket = require('ws');
 var jpeg = require('jpeg-js');
+var perf = require('./perf.js');   // ölçüm, geri çekilme, bellek sınırı yardımcıları (TV'den bağımsız sınanır)
+var PERF = perf.create(), BACKOFF = perf.createBackoff();
 
 var service = new Service('com.tossubs.app.service');
 console.log('[tos-subs] runtime=' + process.version + ' arch=' + process.arch + ' platform=' + process.platform);
@@ -1185,17 +1187,19 @@ var shade = null, rebase = false, peekAckAt = 0;   // ekrandaki Türkçe kutunun
 
 // Yakalama: iki istek üst üste (TV her biri için ~340 ms harcıyor); en son kare işlenir.
 var latest = null, frameSignal = null, capFails = 0;
+var loopGen = 0, lastLoopAt = Date.now();   // döngü nesli: bekçi boru hattını yeniden başlatınca eski döngü/işçiler kendiliğinden çıkar
 function waitFrame() { return new Promise(function (r) { frameSignal = r; }); }
 var lastTrError = '';
 var workersAlive = 0, trFails = 0;   // trFails: art arda başarısız çeviri (3'te TV'de uyarı çıkar)
-async function captureWorker(delay) {
+async function captureWorker(delay, gen) {
   workersAlive++;
   try {
   await sleep(delay);
-  while (running) {
+  while (running && gen === loopGen) {
     try {
       var t = Date.now();
       var buf = await withTimeout(captureFrame(), 6000, 'yakalama'); stats.frames++;
+      PERF.add('captureMs', Date.now() - t); PERF.mark('lastCapture'); PERF.count('frames');
       latest = { buf: buf, capMs: Date.now() - t, startedAt: t };
       if (frameSignal) { var f = frameSignal; frameSignal = null; f(); }
       capFails = 0;
@@ -1210,9 +1214,10 @@ async function captureWorker(delay) {
 
 async function loop() {
   if (running) return; running = true;
+  var myGen = ++loopGen; lastLoopAt = Date.now();
   if (!CONFIG.geminiKey && !(await setupKeyless().catch(function () { return false; }))) { log('No Gemini key: opening setup screen'); emit({ status: 'nokey' }); }
   else if (!CONFIG.geminiKey) emit({ status: 'keyless' });
-  await initDecoder();
+  await initDecoder(); lastLoopAt = Date.now();
   if (CONFIG.bench && CONFIG.bench.length) { try { await bench(); } catch (e) { log('kıyas hatası: ' + e.message); } }
   if (CONFIG.netTest) {   // TV → Google gidiş-dönüş ve örnek çeviri süresi
     try {
@@ -1225,8 +1230,8 @@ async function loop() {
         ', Google gidiş-dönüş ' + pings.join('/') + ' ms, örnek çeviri ' + gens.join('/') + ' ms');
     } catch (e) { log('ağ testi hatası: ' + e.message); }
   }
-  captureWorker(0); captureWorker(170);   // 2 istek üst üste (ölçüm: 3 istek kareyi 0,55→0,83 sn yavaşlatıyor, sıklığı artırmıyor)
-  var lastSentSig = null, lastReqSig = null, shownSig = null, shown = '', emptyFrames = 0, backoffUntil = 0;
+  captureWorker(0, myGen); captureWorker(170, myGen);   // 2 istek üst üste (ölçüm: 3 istek kareyi 0,55→0,83 sn yavaşlatıyor, sıklığı artırmıyor)
+  var lastSentSig = null, lastReqSig = null, shownSig = null, shown = '', emptyFrames = 0;
   var boxOpen = false, pendingSince = 0, boxBbox = null, peekSince = 0, minUntil = 0;
   // Okuma süresi: Türkçe, İngilizce erken kalksa bile en az bu kadar ekranda kalır (yeni cümle gelirse onun yerine geçer).
   function readTime(tr) { tr = String(tr); var wide = (tr.match(/[\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g) || []).length; return Math.max(2500, Math.min(7000, 1800 + (tr.length + wide * 2) * 55)); }
@@ -1242,6 +1247,7 @@ async function loop() {
     }
   }
   var latestShownSeq = 0;
+  function sendOk() { return !BACKOFF.active() && canTranslate() && Date.now() > quotaUntil && inFlight < 3; }
   // Ekrandaki Türkçe satırlar: yeni cümle eskisini SİLMEZ, altına eklenir. En fazla 3 cümle; her biri okuma süresi kadar
   // (uzunluğuna göre 2,5–7 sn) kalır, süresi dolan üstten düşer. Geç gelen eski cümle, en yeninin üstüne yerleşir.
   var lines = [], recentShown = {}, prevLine = null;   // { tr, en, until } · recentShown: İngilizce → son gösterim · prevLine: kutu kapanırken son cümle
@@ -1273,6 +1279,8 @@ async function loop() {
     minUntil = Math.max.apply(null, lines.map(function (e) { return e.until; }).concat([Date.now() + 1500]));
     openBox({ en: en, tr: shown, bbox: bbox });
   }
+  // Birikmesin: uzun oturumlarda sınırsız büyüyen kayıtlar (cümle → son gösterim zamanı)
+  function pruneState() { perf.pruneByAge(recentShown, 60000); }
   // Süresi dolan üst satırları düşür (en yeni satır, İngilizce ekrandayken kalır)
   function pruneLines() {
     if (!boxOpen || lines.length < 2) return;
@@ -1280,7 +1288,10 @@ async function loop() {
     if (keep.length < lines.length) { lines = keep; shown = linesText(); emit({ tr: shown, keep: true }); }
   }
   function show(seq, sig, out, ms, bbox) {
-    if (ms != null) { if (trFails >= 3) emit({ status: 'trOk' }); trFails = 0; }   // çeviri yeniden geldi
+    if (ms != null) {   // çeviri geldi
+      if (trFails >= 3) emit({ status: 'trOk' }); trFails = 0; BACKOFF.ok();
+      PERF.add('e2eMs', ms); if (out && out.ms) PERF.add('geminiMs', out.ms); if (out && out.tr && out.src !== 'hafıza') PERF.count('newTr');
+    }
     if (out && out.spk && out.tr) out = Object.assign({}, out, { tr: withSpeaker(out.tr, out.spk) });   // "Jason: …"
     // Hızlı konuşmada çeviriler sırasız dönebilir; hiçbir cümle atılmaz.
     if (seq < latestShownSeq) {
@@ -1292,7 +1303,7 @@ async function loop() {
       return;
     }
     var stale = seq !== reqSeq;
-    if (stale && !out.tr) return;                         // eski istekten boş sonuç: ekrandakine dokunma
+    if (stale && !out.tr) { PERF.count('staleDropped'); return; }                         // eski istekten boş sonuç: ekrandakine dokunma
     latestShownSeq = seq;
     if (out.tr) {
       var added = pushLine(out.tr, false, out.en);
@@ -1310,17 +1321,19 @@ async function loop() {
     if (out.early) { log('çeviri ' + ms + ' ms (' + (out.src === 'hafıza' ? 'HAFIZADAN' : 'YENİ') + ', Gemini ' + out.ms + ' ms; ' + lastTiming + '): ' + (out.en ? out.en + ' → ' : '') + out.tr); return; }
     log((ms != null ? 'çeviri ' + ms + ' ms (Gemini ' + out.ms + ' ms' + (out.reused ? '' : ', YENİ BAĞLANTI') + (out.hedged ? ', YEDEK İSTEK KAZANDI' : '') + '; ' + lastTiming + ')' : 'önbellek') + ': ' + (out.en || '(altyazı yok)'));
   }
-  while (running) {
+  while (running && myGen === loopGen) {
     try {
-      if (Date.now() - lastBeat > 10000) { lastBeat = Date.now(); log('nabız: kare ' + stats.frames + ', istek ' + stats.calls + ', önbellek ' + stats.cacheHits + ', hata ' + stats.errors + ', parmak izi ' + fpStore.length + ' (isabet ' + (stats.fpHits || 0) + '), güvence ' + (stats.safety || 0) + ', bekleyen ' + inFlight + (shade ? ', kutu açık' : '')); }
+      lastLoopAt = Date.now();
+      if (Date.now() - lastBeat > 10000) { lastBeat = Date.now(); housekeeping(); pruneState(); if (Date.now() - lastPerfLog > 60000) { lastPerfLog = Date.now(); log(perfLine()); }
+        log('nabız: kare ' + stats.frames + ', istek ' + stats.calls + ', önbellek ' + stats.cacheHits + ', hata ' + stats.errors + ', parmak izi ' + fpStore.length + ' (isabet ' + (stats.fpHits || 0) + '), güvence ' + (stats.safety || 0) + ', bekleyen ' + inFlight + (shade ? ', kutu açık' : '')); }
       loopStage = 'kare bekleniyor';
-      if (!latest && workersAlive === 0) { log('ekran okuma durmuştu, yeniden başlatılıyor'); captureWorker(0); captureWorker(170); }   // uygulama durup açılınca işçiler kalmasın
+      if (!latest && workersAlive === 0) { log('ekran okuma durmuştu, yeniden başlatılıyor'); captureWorker(0, myGen); captureWorker(170, myGen); }   // uygulama durup açılınca işçiler kalmasın
       if (!latest) await withTimeout(waitFrame(), 8000, 'kare');
       var fr = latest; latest = null;
       if (!fr) continue;
       loopStage = 'çözme';
       var tDec = Date.now();
-      var img = await decodeJpeg(fr.buf);
+      var img = await decodeJpeg(fr.buf); PERF.add('decodeMs', Date.now() - tDec);
       compatCapture(fr.capMs);
       try { helpTick(img); } catch (e) { log('ipucu hatası: ' + e.message); }
       pruneLines();
@@ -1333,7 +1346,7 @@ async function loop() {
       }
       var box = regionBox(img, region);
       var sh = shade;
-      var sig = signature(img, box, sh);
+      var sig = signature(img, box, sh); PERF.add('sigMs', Date.now() - tSig); PERF.count('framesAnalyzed');
       if (rebase) {
         // Kutu açıldı / büyüdü: maske değiştiği için imza da biraz değişir. Yazı aynıysa bu kareyi yeni referans al;
         // bu arada yeni bir cümle geldiyse referansı bozma ki değişim fark edilsin.
@@ -1365,6 +1378,7 @@ async function loop() {
         continue;
       }
       if (!hasText) {
+        PERF.count('framesEmpty');
         if (peekSince) {   // göz atma karesinde yazı yok: İngilizce gerçekten bitmiş; kutuyu eski koyuluğuna döndür
           var rdy = peekAckAt && fr.startedAt > peekAckAt;
           if (!rdy && Date.now() - peekSince < 2000) continue;
@@ -1397,10 +1411,11 @@ async function loop() {
           lastSentSig = null; freshNext = true; event({ tur: 'yarım_cümle_okuması' });
           if (peekSince) continue;
         }
-        if (sigDiff(sig, lastSentSig) > CHANGED) {   // yeni / farklı yazı
+        var changedSig = sigDiff(sig, lastSentSig) > CHANGED; if (!changedSig) PERF.count('framesUnchanged');
+        if (changedSig) {   // yeni / farklı yazı
           // Altyazı belirirken solup parlar: uçuşta aynı yazı için istek varsa yenisini gönderme.
           // (Referans güncellenmez: çeviri dönünce yazı hâlâ farklıysa yeni istek gider; arka arkaya gelen cümle kaçmaz.)
-          if (inFlight > 0 && sigDiff(sig, lastReqSig) < 0.15) continue;
+          if (inFlight > 0 && sigDiff(sig, lastReqSig) < 0.15) { PERF.count('debounced'); continue; }
           // Kutu altındaki yeni İngilizce önce kutu tam koyuyken okunur (parlatılarak). Bu okuma başarısız olursa
           // kutu bir an %75 koyuluğa iner (göz atma) ve sonraki net kareyle tekrar okunur.
           var underBox = placement === 'cover' && boxOpen && shown && sigDiff(sig, shownSig) > CHANGED;
@@ -1431,20 +1446,21 @@ async function loop() {
           var fpHit = !hit && !underBox && !fresh && sig.bbox && bw > 0.16 && fpLookup(sig.bbox.fp, bw > 0.3 ? FP_MATCH : FP_MATCH_MID);
           if (fpHit) {
             hit = { en: fpHit.en, tr: fpHit.tr };
-            stats.cacheHits++; stats.fpHits = (stats.fpHits || 0) + 1;
+            stats.cacheHits++; stats.fpHits = (stats.fpHits || 0) + 1; PERF.count('fpHits');
             show(seq, sig, hit, null, sig.bbox);
             log('PARMAK İZİ' + (fpHit.shared ? ' (ORTAK HAVUZ)' : '') + ' (benzerlik ' + fpHit.sim.toFixed(2) + '): ' + fpHit.en);
             event({ tur: 'gösterildi', kaynak: 'parmak_izi', en: fpHit.en, tr: fpHit.tr, benzerlik: +fpHit.sim.toFixed(3), gecikme_ms: 0, yakalama_ms: fr.capMs });
           }
-          else if (hit) { stats.cacheHits++; show(seq, sig, hit, null, sig.bbox); event({ tur: 'gösterildi', kaynak: 'aynı_görüntü', en: hit.en, tr: hit.tr, gecikme_ms: 0 }); }
-          else if (Date.now() > backoffUntil && canTranslate() && Date.now() > quotaUntil && inFlight < 3) {
-            stats.calls++; inFlight++; lastGemini = Date.now();
+          else if (hit) { stats.cacheHits++; PERF.count('sigHits'); show(seq, sig, hit, null, sig.bbox); event({ tur: 'gösterildi', kaynak: 'aynı_görüntü', en: hit.en, tr: hit.tr, gecikme_ms: 0 }); }
+          else if (!sendOk()) { PERF.count(BACKOFF.active() || Date.now() <= quotaUntil ? 'backoffSkips' : 'queueFull'); }
+          else {
+            stats.calls++; inFlight++; lastGemini = Date.now(); PERF.count('requests');
             (function (seq, sig, jpg, tc, bbox) {
               var earlyTr = null, earlySrc = '', earlyEn = '';
               withTimeout(raceTranslate(jpg, function (tr, ems, src, en, spk) {
                 // Türkçe hazır (hafızadan ya da yeni çeviri): hemen göster. Sonradan bu metin değiştirilmez.
                 earlyTr = tr; earlySrc = src; earlyEn = en || '';
-                if (src === 'hafıza') stats.cacheHits++;
+                if (src === 'hafıza') { stats.cacheHits++; PERF.count('memHits'); }
                 show(seq, sig, { en: earlyEn, tr: tr, spk: spk || '', ms: ems, reused: true, early: true, src: src }, Date.now() - tc, bbox);
                 event({ tur: 'gösterildi', kaynak: src, en: earlyEn, tr: tr, gecikme_ms: Date.now() - tc, gemini_ms: ems });
               }), 8000, 'çeviri').then(function (out) {
@@ -1494,9 +1510,10 @@ async function loop() {
                 stats.errors++; log('translation error: ' + e.message + (e.status ? ' [HTTP ' + e.status + ']' : '') + (e.code ? ' [' + e.code + ']' : ''));
                 lastTrError = String(e.message || e).slice(0, 140) + (e.status ? ' [HTTP ' + e.status + ']' : '') + (e.code ? ' [' + e.code + ']' : '');
                 trFails++; if (trFails === 3) { lunaCall('luna://com.palm.connectionmanager/getStatus', {}).then(function (net) { emit({ status: 'trFail', online: !!(net && net.isInternetConnectionAvailable), err: lastTrError }); }); }
-                if (e.status === 429) backoffUntil = Date.now() + 15000;
+                var bo = BACKOFF.fail(e); PERF.count('errors'); PERF.count('backoffs'); PERF.text('lastError', lastTrError);
+                log('backoff: ' + bo.kind + ' error #' + bo.fails + ', pausing requests ' + bo.delay + ' ms');
                 if (seq === reqSeq) lastSentSig = null;  // tekrar denensin
-              }).then(function () { inFlight--; });
+              }).then(function () { inFlight = Math.max(0, inFlight - 1); });
             })(seq, sig, cropForGemini(img, tightBox(img, box, sig.bbox, sh), sh), Date.now(), sig.bbox);
           }
         }
@@ -1508,6 +1525,46 @@ async function loop() {
     }
   }
 }
+
+
+// --- v0.7.0: bakım, ölçüm uç noktası ve boru hattı bekçisi ---
+var MEM_MAX = CONFIG.memoryMax || 30000, SHED_MB = CONFIG.memShedMB || 200, lastPerfLog = 0;
+// Her 10 sn (nabızla birlikte): eski işaretleri at, önbellekleri sınırla, bellek yüksekse küçült
+function housekeeping() {
+  var now = Date.now(), freed = 0, n;
+  freed += perf.pruneSeqKeys(underBoxReq, reqSeq - 100) + perf.pruneSeqKeys(retried, reqSeq - 100);
+  n = sigCache.length; sigCache = sigCache.filter(function (c) { return now - (c.at || 0) < 900000; }); freed += n - sigCache.length;   // 15 dk'dan eski görüntü önbelleği
+  n = perf.capObject(cacheByEn, MEM_MAX); if (n) { memoryDirty = true; freed += n; }                                                    // kalıcı hafıza sınırı
+  var rssMb = Math.round(process.memoryUsage().rss / 1048576); PERF.peak('rssMb', rssMb);
+  if (rssMb > SHED_MB) { sigCache = sigCache.slice(0, 50); recent = []; PERF.count('memShed'); log('memory high (' + rssMb + ' MB): caches reduced'); }
+  return freed;
+}
+function perfLine() {
+  var e = PERF.stat('e2eMs'), g = PERF.stat('geminiMs'), c = PERF.stat('captureMs'), mu = process.memoryUsage();
+  function pc(x) { return x == null ? '-' : Math.round(x * 100) + '%'; }
+  return 'perf: delay ' + (e.n ? e.avg + '/' + e.p95 : '-') + ' ms (avg/p95), gemini ' + (g.n ? g.avg : '-') + ' ms, capture ' + (c.n ? c.avg : '-') + ' ms, served-from-cache ' + pc(PERF.servedShare()) +
+    ', frames-skipped ' + pc(PERF.skippedShare()) + ', requests ' + PERF.get('requests') + ', errors ' + PERF.get('errors') + ', backoffs ' + PERF.get('backoffs') +
+    ', rss ' + Math.round(mu.rss / 1048576) + ' MB, restarts ' + PERF.get('watchdogRestarts');
+}
+function perfSnapshot() {
+  var s = PERF.snapshot(), mu = process.memoryUsage(), rssMb = Math.round(mu.rss / 1048576);
+  s.system = { rssMb: rssMb, rssPeakMb: PERF.peak('rssMb', rssMb), heapMb: Math.round(mu.heapUsed / 1048576), node: process.version };
+  s.caches = { sentences: Object.keys(cacheByEn).length, shapes: fpStore.length, images: sigCache.length };
+  s.backoff = BACKOFF.state(); s.running = running; s.inFlight = inFlight; s.lang = LANG; s.model = MODEL;
+  return s;
+}
+service.register('perf', function (m) { m.respond(Object.assign({ returnValue: true }, perfSnapshot())); });
+// Boru hattı bekçisi: ana döngü 30 sn'den uzun süre ilerlemediyse (hiçbir şeyi beklemeden takıldıysa) yakalama + döngü yeniden başlatılır.
+// (Olay döngüsünün kendisi donarsa eski çalışan-iş-parçacığı bekçisi süreci öldürür; bu ikincisi mantıksal takılmayı yakalar.)
+var STALL_MS = 30000;
+function pipelineStalled(now) { return running && (now === undefined ? Date.now() : now) - lastLoopAt > STALL_MS; }
+function restartPipeline(why) {
+  PERF.count('watchdogRestarts'); PERF.text('lastRestart', why);
+  log('WATCHDOG: ' + why + '; restarting the capture pipeline');
+  running = false; latest = null; inFlight = 0; reqSeq++;   // eski döngü/işçiler nesil değişince kendiliğinden çıkar; geç gelen eski yanıtlar atılır
+  loop();
+}
+setInterval(function () { if (pipelineStalled()) restartPipeline('loop stalled ' + Math.round((Date.now() - lastLoopAt) / 1000) + ' s at "' + loopStage + '"'); }, 5000);
 
 // Eski bir deneme ayarı ve dosyaları kaldıysa silinir.
 if (SETTINGS.dub) { delete SETTINGS.dub; saveSettings(); }
@@ -1575,7 +1632,7 @@ function startSetupServer() {
         var t = https.request({ host: 'generativelanguage.googleapis.com', path: '/v1beta/models/' + MODEL, method: 'GET', headers: { 'x-goog-api-key': key } }, function (r) {
           r.resume();
           if (r.statusCode === 200) {
-            SETTINGS.geminiKey = key; CONFIG.geminiKey = key; saveSettings();
+            SETTINGS.geminiKey = key; CONFIG.geminiKey = key; saveSettings(); BACKOFF.reset();
             log('Gemini key saved from phone'); emit({ status: 'keySaved' });
             send(200, SETUP_HTML(L, '<p class="ok">' + L.saved + '</p>'));
           } else send(400, SETUP_HTML(L, '<p class="err">' + L.failed.replace('{0}', r.statusCode) + '</p>'));

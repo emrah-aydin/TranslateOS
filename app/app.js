@@ -226,7 +226,7 @@
   var K = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40 };
   var PLACE_IDS = ['bottom', 'above', 'cover'];
   var STEP_IDS = ['welcome', 'language', 'hdmi', 'key', 'place', 'ready'];
-  var wiz = { open: false, step: 0, r: 0, c: 0, rows: [], hasKey: false, url: '', qr: '', showQr: false, msg: '', single: false };
+  var wiz = { open: false, step: 0, r: 0, c: 0, rows: [], hasKey: false, url: '', qr: '', showQr: false, msg: '', single: false, diag: false, perf: null, diagTimer: null };
   var menu = { open: false, i: 0 };
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -261,6 +261,7 @@
 
   // Her adımın içeriği: başlık, açıklama, gövde, buton satırları ve ilk odak
   function wizModel() {
+    if (wiz.diag) return diagModel();
     var s = wiz.step, i, j;
     var back = btn(t('btn.back'), function () { if (wiz.single) closeWizard(); else wizGo(s - 1); });
     var next = btn(t('btn.next'), function () { if (wiz.single) closeWizard(); else wizGo(s + 1); }, { primary: true });
@@ -315,6 +316,43 @@
       rows: [navRow([back, btn(t('btn.finish'), function () { store.set('wizDone', '1'); closeWizard(); status(t('toast.ready'), 5000); }, { primary: true })])], focus: [0, 1] };
   }
 
+  // --- Tanılama ekranı (menü › Diagnostics): servisin yerel ölçümleri 2 sn'de bir yenilenir; hiçbir şey dışarı gönderilmez ---
+  function dMs(st) { return st && st.n ? st.avg + ' ms' : '–'; }
+  function dPct(x) { return x == null ? '–' : Math.round(x * 100) + ' %'; }
+  function dDur(sec) { var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60); return h ? h + ' h ' + m + ' min' : m + ' min ' + (sec % 60) + ' s'; }
+  function dRow(label, value) { return '<div class="drow"><span>' + esc(label) + '</span><span>' + esc(value) + '</span></div>'; }
+  function diagModel() {
+    var p = wiz.perf, body;
+    if (!p) body = '<p class="lead">' + esc(t('diag.wait')) + '</p>';
+    else {
+      var c = p.counters || {}, st = p.stats || {}, sy = p.system || {}, ca = p.caches || {}, e2 = st.e2eMs || { n: 0 }, bo = p.backoff || {}, tx = p.text || {};
+      var an = (st.decodeMs && st.decodeMs.n ? st.decodeMs.avg : 0) + (st.sigMs && st.sigMs.n ? st.sigMs.avg : 0);
+      body = '<div class="dcols"><div class="dcol"><h3>' + esc(t('diag.trans')) + '</h3>' +
+        dRow(t('diag.delay'), e2.n ? e2.avg + ' / ' + e2.p95 + ' ms' : '–') + dRow(t('diag.gemini'), dMs(st.geminiMs)) + dRow(t('diag.requests'), c.requests || 0) +
+        dRow(t('diag.cache'), dPct(p.servedShare)) + dRow(t('diag.errors'), c.errors || 0) +
+        dRow(t('diag.pause'), bo.active ? t('diag.k.' + bo.kind) + ' (' + Math.ceil(bo.remainingMs / 1000) + ' s)' : t('diag.none')) +
+        '</div><div class="dcol"><h3>' + esc(t('diag.pipe')) + '</h3>' +
+        dRow(t('diag.capture'), dMs(st.captureMs)) + dRow(t('diag.analyze'), an ? an + ' ms' : '–') + dRow(t('diag.frames'), c.framesAnalyzed || 0) +
+        dRow(t('diag.skipped'), dPct(p.skippedShare)) + dRow(t('diag.lastframe'), p.lastCaptureSec == null ? '–' : t('diag.ago', p.lastCaptureSec)) +
+        '</div><div class="dcol"><h3>' + esc(t('diag.sys')) + '</h3>' +
+        dRow(t('diag.mem'), (sy.rssMb || '–') + ' / ' + (sy.rssPeakMb || '–') + ' MB') + dRow(t('diag.uptime'), dDur(p.uptimeSec || 0)) +
+        dRow(t('diag.restarts'), c.watchdogRestarts || 0) + dRow(t('diag.stored'), (ca.sentences || 0) + ' / ' + (ca.shapes || 0)) +
+        '</div></div>' + dRow(t('diag.lasterr'), tx.lastError ? String(tx.lastError).slice(0, 110) : t('diag.none'));
+    }
+    return { title: t('diag.title'), lead: '', body: body, rows: [navRow([btn(t('diag.close'), closeWizard, { primary: true })])], focus: [0, 0] };
+  }
+  function fetchPerf() {
+    luna('perf', SVC + 'perf', {}, function (r) { wiz.perf = r; if (wiz.open && wiz.diag) renderWiz(); });
+  }
+  function openDiag() {
+    if (wiz.open) return;
+    toggleMenu(false);
+    wiz.open = true; wiz.single = true; wiz.diag = true; wiz.perf = null; wizEl.style.display = 'block';
+    badgeEl.style.opacity = '0'; statusEl.style.display = 'none';
+    fetchPerf(); clearInterval(wiz.diagTimer); wiz.diagTimer = setInterval(fetchPerf, 2000);
+    renderWiz(true);
+  }
+
   function renderWiz(resetFocus) {
     var m = wizModel();
     wiz.rows = m.rows;
@@ -350,7 +388,7 @@
     if (wiz.step === 3) loadKeyInfo();
     renderWiz(true);
   }
-  function closeWizard() { wiz.open = false; wiz.single = false; wizEl.style.display = 'none'; }
+  function closeWizard() { clearInterval(wiz.diagTimer); wiz.diag = false; wiz.open = false; wiz.single = false; wizEl.style.display = 'none'; }
   function wizKey(e) {
     var k = e.keyCode, rows = wiz.rows;
     if (k === K.LEFT) wiz.c = Math.max(0, wiz.c - 1);
@@ -377,6 +415,7 @@
       { label: t('menu.hdmi'), value: 'HDMI ' + port, cycle: true, act: function (d) { setPort(((port - 1 + d + 4) % 4) + 1); } },
       { label: t('menu.lang'), value: langInfo(target)[1] + ' ▸', act: function () { openWizard(1, true); } },
       { label: t('menu.key'), value: (wiz.hasKey ? t('menu.yes') : t('menu.no')) + ' ▸', act: function () { openWizard(3, true); } },
+      { label: t('menu.diag'), value: '▸', act: openDiag },
       { label: t('menu.ui'), value: cur === 'auto' ? t('ui.auto') : I18N[cur].name, cycle: true, act: function (d) {
         var i = uiVals.indexOf(cur); if (i < 0) i = 0; var v = uiVals[(i + d + uiVals.length) % uiVals.length];
         store.set('ui', v === 'auto' ? '' : v); } },

@@ -4,6 +4,7 @@ set -e
 cd "$(dirname "$0")/.."
 # Kaynak denetimi: kimlik/sürüm tutarlılığı, Node 8 söz dizimi, çeviri anahtarları (hata varsa paket üretilmez)
 node tools/check.js
+node tools/test.js
 OUT=dist/release
 SRC=dist/release-src
 rm -rf dist/release-src && mkdir -p dist/release-src dist/release
